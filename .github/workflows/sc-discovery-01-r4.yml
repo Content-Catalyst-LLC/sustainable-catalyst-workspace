@@ -1,0 +1,59 @@
+name: SC-DISCOVERY-01 R4 project research discovery
+
+on:
+  pull_request:
+    paths:
+      - 'backend/app/project_discovery.py'
+      - 'backend/app/research_projects.py'
+      - 'backend/app/research_reporting.py'
+      - 'backend/app/citation_studio.py'
+      - 'backend/app/library_discovery_v3841.py'
+      - 'backend/app/wxr_private_projects.py'
+      - 'backend/tests/test_sc_discovery01_r4_*.py'
+      - '.github/workflows/sc-discovery-01-r4.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  project-discovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-reporting.txt
+      - name: Install Cairo build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libcairo2-dev libffi-dev
+      - name: Install the Reporting Studio dependencies
+        run: |
+          python -m pip install -r requirements.txt -r requirements-reporting.txt pytest
+          python -m pip check
+      - name: Project discovery (synthetic projects and manifest) and project workspace regressions
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+          SC_WORKSPACE_REPORTING_STUDIO_ENABLED: '1'
+        run: |
+          python -m pytest -q tests/test_sc_discovery01_r4_project_discovery.py tests/test_sc_research_project01_project_workspace.py \
+            tests/test_sc_cite01_citation_studio.py tests/test_library_discovery_v3841.py
+      - name: Dashboard script with the discovery panel parses
+        run: |
+          python -c "from app import research_projects as r, project_discovery as d; open('/tmp/dash.js','w').write(r.DASH_JS + d.PANEL_JS)"
+          node --check /tmp/dash.js
+      - name: The Studio entrypoint mounts the discovery routes
+        env:
+          SC_WORKSPACE_REPORTING_STUDIO_ENABLED: '1'
+          SC_WORKSPACE_DATABASE_URL: sqlite:////tmp/r4-mount.db
+        run: |
+          python -c "from app.reporting_production_entry import app; p={r.path for r in app.routes}; assert '/v1/private-research/reporting-studio/research-projects/api/projects/{project_id}/discovery' in p, 'discovery not mounted'"
