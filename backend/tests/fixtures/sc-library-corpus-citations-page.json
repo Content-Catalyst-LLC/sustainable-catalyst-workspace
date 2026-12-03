@@ -1,0 +1,135 @@
+{
+ "authority": "library_citations (ARCHITECTURE_DECISIONS SC-010)",
+ "backend_version": "3.3.0",
+ "citing_records": {
+  "synthetic:post:1": {
+   "canonical_url": "https://example.org/1",
+   "content_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+   "field": "Synthetic field",
+   "license": null,
+   "license_recorded": false,
+   "revision": 1,
+   "series": "Synthetic series",
+   "source_key": "synthetic"
+  },
+  "synthetic:post:2": {
+   "canonical_url": "https://example.org/2",
+   "content_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+   "field": "Synthetic field",
+   "license": null,
+   "license_recorded": false,
+   "revision": 1,
+   "series": "Synthetic series",
+   "source_key": "synthetic"
+  }
+ },
+ "corpus": {
+  "citations": 4,
+  "citing_records": 2,
+  "fingerprint_sha256": "fbcfaf5f5f099f2565b386ee83103cc9c32bd2788a4816f86ce3f8a0024df8ab"
+ },
+ "guardrails": {
+  "accepts_project_or_interest_parameters": false,
+  "citation_implies_agreement": false,
+  "external_works_presented_as_library_works": false,
+  "license_inferred": false,
+  "private_research_context_transmitted": false,
+  "public_published_records_only": true
+ },
+ "items": [
+  {
+   "citation_id": 1,
+   "citation_key": "0000000000000000000000000000000000000000000000000000000000000001",
+   "cited": {
+    "external_work": true,
+    "identifier_type": "doi",
+    "identifier_value": "10.5555/synthetic-a",
+    "overlap_identity": "doi:10.5555/synthetic-a",
+    "record_id": null
+   },
+   "citing_record_id": "synthetic:post:1",
+   "provenance": {
+    "confidence": 0.9,
+    "extraction_method": "parser",
+    "locator": null,
+    "updated_at": "2026-12-01T00:00:00+00:00"
+   },
+   "relation_type": "cites",
+   "resolution_status": "unresolved"
+  },
+  {
+   "citation_id": 2,
+   "citation_key": "0000000000000000000000000000000000000000000000000000000000000002",
+   "cited": {
+    "external_work": true,
+    "identifier_type": "url",
+    "identifier_value": "https://example.org/report",
+    "overlap_identity": "url:example.org/report",
+    "record_id": null
+   },
+   "citing_record_id": "synthetic:post:1",
+   "provenance": {
+    "confidence": 0.9,
+    "extraction_method": "parser",
+    "locator": null,
+    "updated_at": "2026-12-01T00:00:00+00:00"
+   },
+   "relation_type": "cites",
+   "resolution_status": "unresolved"
+  },
+  {
+   "citation_id": 3,
+   "citation_key": "0000000000000000000000000000000000000000000000000000000000000003",
+   "cited": {
+    "external_work": true,
+    "identifier_type": "doi",
+    "identifier_value": "10.5555/synthetic-a",
+    "overlap_identity": "doi:10.5555/synthetic-a",
+    "record_id": null
+   },
+   "citing_record_id": "synthetic:post:2",
+   "provenance": {
+    "confidence": 0.9,
+    "extraction_method": "parser",
+    "locator": null,
+    "updated_at": "2026-12-01T00:00:00+00:00"
+   },
+   "relation_type": "cites",
+   "resolution_status": "unresolved"
+  },
+  {
+   "citation_id": 4,
+   "citation_key": "0000000000000000000000000000000000000000000000000000000000000004",
+   "cited": {
+    "external_work": false,
+    "identifier_type": "url",
+    "identifier_value": "https://example.org/2",
+    "overlap_identity": "record:synthetic:post:1",
+    "record_id": "synthetic:post:1"
+   },
+   "citing_record_id": "synthetic:post:2",
+   "provenance": {
+    "confidence": 0.9,
+    "extraction_method": "parser",
+    "locator": null,
+    "updated_at": "2026-12-01T00:00:00+00:00"
+   },
+   "relation_type": "cites",
+   "resolution_status": "resolved"
+  }
+ ],
+ "library_version": "6.3.0",
+ "page": {
+  "after": 0,
+  "count": 4,
+  "limit": 1000,
+  "next_after": null
+ },
+ "schema": "sc-library-corpus-citations/1.0",
+ "scope": {
+  "excluded": "rejected citations; rows whose cited Library record is not public and published",
+  "publication_status": "published",
+  "relation": "cites",
+  "visibility": "public"
+ }
+}

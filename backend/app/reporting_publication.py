@@ -33,6 +33,7 @@ from .wxr_private_projects import _subject, _write, _project, _locked_project, H
 from .studio_signin import page_subject
 from .reporting_project_catalog import read_legacy_artifacts
 from . import citation_studio as cite
+from . import citation_analysis as cite_analysis
 from . import publication_layout as layout
 from . import docx_manuscript
 from . import document_lifecycle as lifecycle
@@ -1187,3 +1188,5 @@ router.include_router(sco.build_router({'subject':_subject,'write':_write,'proje
 router.include_router(cite.build_router({'subject':_subject,'write':_write,'project':_project,
     'locked_project':_locked_project,'original_asset':_original_asset,'store':_store_collection,'session':session_scope,
     'headers':HEADERS,'library_record':_library_record,'library_search':_library_search}))
+router.include_router(cite_analysis.build_router({'subject':_subject,'project':_project,'session':session_scope,
+    'headers':HEADERS}))  # SC-DISCOVERY-01 B5, off unless SC_WORKSPACE_CITATION_ANALYSIS=1
