@@ -5,6 +5,11 @@ on:
       - backend/requirements.txt
       - backend/tests/test_sc_library_analysis_integration.py
       - backend/app/investigative_research_workspace.py
+      - backend/app/citation_analysis.py
+      - backend/app/citation_studio.py
+      - backend/app/library_discovery_v3841.py
+      - backend/tests/test_sc_discovery_b5_citation_analysis.py
+      - backend/tests/fixtures/sc-library-corpus-citations-page.json
       - .github/workflows/sc-library-analysis-integration.yml
   workflow_dispatch:
 permissions:
@@ -25,3 +30,6 @@ jobs:
       - name: Package works in the Workspace runtime, version pinned, private context stays in process
         working-directory: backend
         run: python -m pytest -q -p no:cacheprovider tests/test_sc_library_analysis_integration.py
+      - name: B5 project citation analysis (public corpus read only; project references stay in Workspace)
+        working-directory: backend
+        run: python -m pytest -q -p no:cacheprovider -rA tests/test_sc_discovery_b5_citation_analysis.py
