@@ -61,6 +61,11 @@ MAX_SEEDS = 12
 MIN_TEXT = 0.12
 MIN_SHARED_TERMS = 2  # a question, objective or topic text match needs two distinctive shared terms
 TEXT_WEIGHT = 0.6
+# Text-only context reaches past titles and tags through the Library's own related lists (built from full public
+# article text): the strongest text matches act as anchors. An anchor needs >= 3 shared terms or cosine >= ANCHOR_COS.
+ANCHOR_COS = 0.30
+ANCHOR_MAX = 3
+ANCHOR_WEIGHT = 0.8
 NOTE = ('Suggestions are computed from the project context you selected. They are not established research '
         'relationships, and nothing about this project is sent to the Library.')
 
@@ -264,6 +269,24 @@ def _post_id(record_id: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
+def _related_codes(cat: Catalogue, seed: Publication, target: int, codes: list[str]) -> list[dict]:
+    """Per-code evidence for one entry of the engine's related list, re-derived from the catalogue."""
+    t, out = cat.publications[target], []
+    for code in codes:
+        if code == 'same_series' and t.series:
+            out.append({'code': code, 'evidence': EVIDENCE[code], 'series': t.series})
+        elif code == 'same_field' and t.field:
+            out.append({'code': code, 'evidence': EVIDENCE[code], 'field': t.field})
+        elif code == 'shared_tags':
+            shared = sorted(set(t.tags) & set(seed.tags))
+            if shared:
+                out.append({'code': code, 'evidence': EVIDENCE[code], 'tags': shared[:4]})
+        elif code == 'similar_text':
+            common = sorted(set(terms(t.title)) & set(terms(seed.title)))
+            out.append({'code': code, 'evidence': EVIDENCE[code], 'terms': common[:4]})
+    return out
+
+
 def suggest(cat: Catalogue, package: dict, context: dict, limit: int = LIMIT) -> dict:
     refs = {r['recordId']: r for r in library_references(package)}
     in_project_ids = set(refs)
@@ -293,23 +316,12 @@ def suggest(cat: Catalogue, package: dict, context: dict, limit: int = LIMIT) ->
         for target, score, codes in cat.related.get(pid, []):
             e = entry(target)
             e['score'] += score
-            reason = {'basis': {'kind': 'reference', 'recordId': rid, 'title': refs[rid]['title']}, 'codes': []}
-            for code in codes:
-                t = cat.publications[target]
-                if code == 'same_series' and t.series:
-                    reason['codes'].append({'code': code, 'evidence': EVIDENCE[code], 'series': t.series})
-                elif code == 'same_field' and t.field:
-                    reason['codes'].append({'code': code, 'evidence': EVIDENCE[code], 'field': t.field})
-                elif code == 'shared_tags':
-                    shared = sorted({x for x in t.tags} & {x for x in seed.tags})
-                    if shared:
-                        reason['codes'].append({'code': code, 'evidence': EVIDENCE[code], 'tags': shared[:4]})
-                elif code == 'similar_text':
-                    common = sorted(set(terms(t.title)) & set(terms(seed.title)))
-                    reason['codes'].append({'code': code, 'evidence': EVIDENCE[code], 'terms': common[:4]})
+            reason = {'basis': {'kind': 'reference', 'recordId': rid, 'title': refs[rid]['title']},
+                      'codes': _related_codes(cat, seed, target, codes)}
             if reason['codes']:
                 e['reasons'].append(reason)
 
+    anchors: list[tuple[float, int, str, str]] = []  # (cosine, post id, kind, label)
     for kind, label, text in texts:
         q: dict[str, float] = {}
         for t in terms(text):
@@ -333,9 +345,31 @@ def suggest(cat: Catalogue, package: dict, context: dict, limit: int = LIMIT) ->
                 continue
             e = entry(pid)
             e['score'] += TEXT_WEIGHT * cos
+            if len(shared) >= 3 or cos >= ANCHOR_COS:
+                anchors.append((cos, pid, kind, label))
             words = sorted(shared, key=lambda t: -vec[t] * pub.vector[t])[:4]
             e['reasons'].append({'basis': {'kind': kind, 'label': label},
                                  'codes': [{'code': 'context_terms', 'evidence': 'inferred', 'terms': words}]})
+    project_pids = {_post_id(r) for r in in_project_ids}
+    best_anchor: dict[int, tuple[float, str, str]] = {}
+    for cos, pid, kind, label in anchors:
+        if pid not in best_anchor or cos > best_anchor[pid][0]:
+            best_anchor[pid] = (cos, kind, label)
+    top = sorted(best_anchor.items(), key=lambda x: (-x[1][0], x[0]))[:ANCHOR_MAX]
+    for pid, (cos, kind, label) in top:
+        anchor = cat.publications[pid]
+        for target, score, codes in cat.related.get(pid, []):
+            if target in project_pids:
+                continue
+            reason_codes = _related_codes(cat, anchor, target, codes)
+            if not reason_codes:
+                continue
+            e = entry(target)
+            e['score'] += ANCHOR_WEIGHT * cos * score
+            e['reasons'].append({'basis': {'kind': kind, 'label': label, 'via': {'recordId': anchor.record_id,
+                                                                                'title': anchor.title}},
+                                 'codes': reason_codes})
+
     folded = {fold(t): t for t in topics}
     for pid, pub in (cat.publications.items() if folded else ()):
         f_field, f_series, f_tags = pub.folded
@@ -457,12 +491,16 @@ label.disc-check{display:flex;gap:8px;align-items:flex-start;font-weight:400;mar
 .disc-list li{display:grid;gap:4px}.disc-list .disc-title{font-weight:600}.disc-why{margin:0;font-size:14px;color:var(--fg)}
 .disc-pill{display:inline-block;font-size:12px;font-weight:600;border:1px solid var(--line);border-radius:999px;padding:1px 8px;margin-right:6px;color:var(--fg)}
 .disc-meta{font-size:13px;color:var(--muted)}.disc-list .row{gap:8px}
+.disc-more{font-size:14px}.disc-more summary{cursor:pointer;color:var(--fg);text-decoration:underline;width:max-content}
+.disc-more summary:focus-visible,#disc-heading:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.disc-more p{margin:4px 0 0}.disc-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 """
 
 PANEL_JS = r"""
 // SC-DISCOVERY-01 R4: Suggested for this project
 const DURL=PURL+'/discovery';let DISC=null;
-function discReason(r){const b=r.basis.kind==='reference'?'Related to your reference “'+r.basis.title+'”':'Matches '+r.basis.label;
+function discReason(r){const b=r.basis.kind==='reference'?'Related to your reference “'+r.basis.title+'”':
+ r.basis.via?'Related to “'+r.basis.via.title+'”, which matches '+r.basis.label:'Matches '+r.basis.label;
  const parts=r.codes.map(c=>c.code==='same_series'?'same series: '+c.series:c.code==='same_field'?'same field: '+c.field:
   c.code==='shared_tags'?'shared topics: '+c.tags.join(', '):c.code==='similar_text'?(c.terms.length?'similar subject matter: '+c.terms.join(', '):'similar subject matter'):
   c.code==='context_terms'?'terms: '+c.terms.join(', '):c.code==='topic_field'?'in the field '+c.field:c.code==='topic_series'?'in the series '+c.series:c.code==='topic_tag'?'tagged '+c.tags.join(', '):'');
@@ -477,12 +515,15 @@ function discRender(){const d=DISC,ctx=d.context||{};const sel=new Set(ctx.refer
  const msg={'no-context':'Choose at least one item of project context, then show suggestions.','library-unavailable':'The Library catalogue is unavailable right now. Try again later.',
   'no-results':'No suggestions for this context. Try adding a reference or a topic.','ok':d.results.length+' suggestion'+(d.results.length===1?'':'s')+'.'}[d.state]||'';
  $('disc-state').textContent=msg;
- $('disc-results').replaceChildren(...d.results.map(r=>h('li',{},h('a',{class:'disc-title',href:r.url,rel:'noopener',target:'_blank'},r.title),
+ $('disc-results').replaceChildren(...d.results.map(r=>h('li',{},h('a',{class:'disc-title',href:r.url,rel:'noopener',target:'_blank'},r.title,h('span',{class:'disc-sr'},' (opens in a new tab)')),
   h('span',{class:'disc-meta'},[r.field,r.series].filter(Boolean).join(' · ')),
-  h('p',{class:'disc-why'},h('span',{class:'disc-pill'},r.documented?'Documented relationship':'Suggested'),r.reasons.map(discReason).join('. ')+'.'),
+  h('p',{class:'disc-why'},h('span',{class:'disc-pill'},r.documented?'Documented relationship':'Suggested'),discReason(r.reasons[0])+'.'),
+  ...(r.reasons.length>1?[h('details',{class:'disc-more'},h('summary',{},(r.reasons.length-1)+' more reason'+(r.reasons.length>2?'s':'')),
+   ...r.reasons.slice(1).map(x=>h('p',{class:'disc-why'},discReason(x)+'.')))]:[]),
   h('div',{class:'row'},h('button',{type:'button',class:'secondary','aria-label':'Add “'+r.title+'” to project',onclick:ev=>busy(ev.target,async()=>{
    await api(CITE+'/projects/'+encodeURIComponent(PID)+'/import-library',{method:'POST',body:JSON.stringify({recordId:r.recordId,expectedProjectRevision:D.project.revision})});
-   await reload();await discLoad();say('Added to this project’s library.')})},'Add to project')))))}
+   await reload();await discLoad();const hd=$('disc-heading');hd.setAttribute('tabindex','-1');hd.focus();
+   say('Added “'+r.title+'” to this project’s library.')})},'Add to project')))))}
 async function discLoad(){DISC=await api(DURL);discRender()}
 $('disc-form').onsubmit=e=>{e.preventDefault();busy(e.submitter,async()=>{
  const refs=[...document.querySelectorAll('.disc-ref:checked')].map(x=>x.value);

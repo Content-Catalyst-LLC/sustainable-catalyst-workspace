@@ -307,3 +307,34 @@ def test_saved_context_is_revisioned_and_private_to_the_project(env):
     ctx = pd.context_of(_package(env, pid))
     assert ctx['topics'] == ['Wetlands', 'Carbon'] and ctx['schema'] == pd.CONTEXT_SCHEMA
     assert rp.profile_of(_package(env, pid))['researchQuestion']  # the research profile is untouched
+
+
+def _pkg(question, refs=()):
+    items = [{'key': f'k{i}', 'title': f'p{i}', 'url': f'https://example.test/p{i}/',
+              'provenance': {'libraryRecordId': f'{pd.RECORD_PREFIX}{i}'}} for i in refs]
+    return {'project': {'objects': [
+        {'id': 'citation-collection', 'type': 'citation-collection',
+         'collection': {'schema': 'sc-citation-collection/1.0', 'items': items}},
+        {'id': 'research-project-profile', 'type': 'research-project-profile',
+         'profile': {'schema': 'sc-research-project-profile/1.0', 'researchQuestion': question, 'objectives': []}}]}}
+
+
+def test_strong_text_match_anchors_the_engines_related_list_with_a_named_explanation():
+    cat = pd.parse_manifest(manifest())
+    out = pd.suggest(cat, _pkg('How reliable is soil organic carbon measurement?', refs=[11]), {'useQuestion': True})
+    by_id = {r['recordId']: r for r in out['results']}
+    anchor = f'{pd.RECORD_PREFIX}13'
+    assert anchor in by_id  # the direct text match itself
+    peat = by_id[f'{pd.RECORD_PREFIX}16']  # shares only "carbon" with the question: reachable only through the anchor
+    via = [r for r in peat['reasons'] if r['basis'].get('via')]
+    assert via and via[0]['basis'] == {'kind': 'question', 'label': 'your research question',
+                                       'via': {'recordId': anchor, 'title': 'Soil organic carbon measurement'}}
+    assert {c['code'] for c in via[0]['codes']} == {'same_series', 'shared_tags'}
+    assert via[0]['codes'][1]['tags'] == ['Carbon'] or via[0]['codes'][0]['tags'] == ['Carbon']
+    assert f'{pd.RECORD_PREFIX}11' not in by_id  # already in the project: never suggested back through an anchor
+
+
+def test_anchors_need_a_strong_match():
+    cat = pd.parse_manifest(manifest())
+    out = pd.suggest(cat, _pkg('Peat carbon'), {'useQuestion': True})  # two terms, weak: no anchor expansion
+    assert not any(r['basis'].get('via') for res in out['results'] for r in res['reasons'])

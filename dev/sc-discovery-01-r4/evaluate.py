@@ -52,7 +52,8 @@ def verify(result, seeds) -> tuple[int, int]:
     ok = total = 0
     t = cat.publications[pd._post_id(result['recordId'])]
     for reason in result['reasons']:
-        seed = cat.publications.get(pd._post_id(reason['basis'].get('recordId') or ''))
+        basis = reason['basis'].get('via') or reason['basis']  # anchor-expanded reasons cite the anchor
+        seed = cat.publications.get(pd._post_id(basis.get('recordId') or ''))
         for c in reason['codes']:
             total += 1
             good = {
@@ -114,28 +115,46 @@ def summary(rs):
             'empty_lists': sum(1 for r in rs if r['n'] == 0)}
 
 
-# Question only: a held-out series member's title stands in for the research question (no references).
-q_rows, q_times = [], []
-for series in chosen:
-    ids = sorted(by_series[series])
-    probe = rng.choice(ids)
-    p = cat.publications[probe]
-    t0 = time.perf_counter()
-    out = pd.suggest(cat, package([], question=p.title), {'useQuestion': True})['results']
-    q_times.append((time.perf_counter() - t0) * 1000)
-    got = [cat.publications[pd._post_id(r['recordId'])] for r in out if pd._post_id(r['recordId']) != probe]
-    q_rows.append({'n': len(got), 'same_series': sum(1 for g in got if g.series == series),
-                   'same_field': sum(1 for g in got if g.field == p.field),
-                   'shared_tag': sum(1 for g in got if set(g.tags) & set(p.tags))})
-qn = sum(r['n'] for r in q_rows) or 1
-question_only = {'mean_results': round(statistics.mean(r['n'] for r in q_rows), 2),
-                 'empty_lists': sum(1 for r in q_rows if r['n'] == 0),
-                 'same_series_share': round(sum(r['same_series'] for r in q_rows) / qn, 3),
-                 'same_field_share': round(sum(r['same_field'] for r in q_rows) / qn, 3),
-                 'shared_tag_share': round(sum(r['shared_tag'] for r in q_rows) / qn, 3),
-                 'suggest_ms_p95': round(sorted(q_times)[int(0.95 * len(q_times)) - 1], 2)}
+# Question only: a held-out series member's title stands in for the research question (no references). The probe is
+# removed from the catalogue first (leave-one-out), so it can neither be suggested nor act as an anchor.
+def without(c, probe):
+    return pd.Catalogue(c.fingerprint, c.scoring_version, {k: v for k, v in c.publications.items() if k != probe},
+                        {k: [x for x in v if x[0] != probe] for k, v in c.related.items() if k != probe}, c.idf,
+                        {t: [x for x in v if x != probe] for t, v in c.postings.items()}, c.fields, c.series)
 
-report = {'question_only': question_only, 'schema': 'sc-discovery-r4-eval/1.0', 'catalogue_fingerprint': cat.fingerprint,
+
+def question_only(anchor_max):
+    saved, pd.ANCHOR_MAX = pd.ANCHOR_MAX, anchor_max
+    q_rng, rows_, times_, ok_, tot_ = random.Random(20261204), [], [], 0, 0
+    for series in chosen:
+        probe = q_rng.choice(sorted(by_series[series]))
+        p = cat.publications[probe]
+        c = without(cat, probe)
+        t0 = time.perf_counter()
+        out = pd.suggest(c, package([], question=p.title), {'useQuestion': True})['results']
+        times_.append((time.perf_counter() - t0) * 1000)
+        for r in out:
+            a, b = verify(r, [])
+            ok_, tot_ = ok_ + a, tot_ + b
+        got = [cat.publications[pd._post_id(r['recordId'])] for r in out]
+        rows_.append({'n': len(got), 'same_series': sum(1 for g in got if g.series == series),
+                      'same_field': sum(1 for g in got if g.field == p.field),
+                      'shared_tag': sum(1 for g in got if set(g.tags) & set(p.tags))})
+    pd.ANCHOR_MAX = saved
+    qn = sum(r['n'] for r in rows_) or 1
+    return {'mean_results': round(statistics.mean(r['n'] for r in rows_), 2),
+            'empty_lists': sum(1 for r in rows_ if r['n'] == 0),
+            'same_series_hits_per_list': round(statistics.mean(r['same_series'] for r in rows_), 2),
+            'same_series_share': round(sum(r['same_series'] for r in rows_) / qn, 3),
+            'same_field_share': round(sum(r['same_field'] for r in rows_) / qn, 3),
+            'shared_tag_share': round(sum(r['shared_tag'] for r in rows_) / qn, 3),
+            'explanations_verified': f'{ok_}/{tot_}',
+            'suggest_ms_p95': round(sorted(times_)[int(0.95 * len(times_)) - 1], 2)}
+
+
+question_only_report = {'anchors_off': question_only(0), 'anchors_on': question_only(pd.ANCHOR_MAX)}
+
+report = {'question_only_leave_one_out': question_only_report, 'schema': 'sc-discovery-r4-eval/1.0', 'catalogue_fingerprint': cat.fingerprint,
           'synthetic_projects': len(chosen), 'references_per_project': 2,
           'r4_two_references': summary(rows), 'baseline_one_reference': summary(base_rows),
           'coverage_distinct_records': {'r4': len(reached), 'baseline': len(base_reached)},

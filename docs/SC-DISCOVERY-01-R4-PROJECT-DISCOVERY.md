@@ -77,8 +77,25 @@ the series held out.
 | Explanations re-checked against the catalogue | **956 / 956 true** | |
 | Ranking time p50 / p95 | 0.36 / 1.68 ms | |
 
-Question only (no references; a held-out title used as the question): 6.3 results per list, 53.5 % same field,
-25.3 % same series, 1 empty list. This mode is weaker because the manifest holds titles and tags, not abstracts.
+**Question only** (no references; a series member's title is used as the question, and that article is removed
+from the catalogue first, leave-one-out, 46 projects):
+
+| | Text match only | With anchors (R4.0b) |
+|---|---|---|
+| Results per list | 7.28 | 7.41 |
+| Same-series results per list | 2.22 | **2.39** |
+| Same field | 53.7 % | **58.7 %** |
+| Shares a tag with the article | 49.6 % | 51.3 % |
+| Empty lists | 1 | 1 |
+| Explanations verified | 335 / 335 | 1,075 / 1,075 |
+
+Anchors: the strongest text matches (at least 3 shared terms, or cosine ≥ 0.30; up to 3) contribute their Library
+related lists at weight 0.8 × cosine. Those lists are built by the Library from full public article text, so a short
+question reaches past titles and tags. Each such suggestion names its anchor ("Related to X, which matches your
+research question"). Anchors are not used for reference-seeded lists, which are unchanged. Parameters were chosen by
+a small sweep (weights 0.35–3.0, thresholds 0.20–0.30, 3–5 anchors). Gains beyond this setting were flat. The gain is
+modest. Question-only matching stays weaker than reference-seeded matching while the manifest carries no abstracts
+(decision R4.4).
 
 End to end through the dashboard API: about 15 ms warm. The first request after a cache expiry fetches and parses
 the manifest: about 0.4 s locally, 0.9 MB.
@@ -107,6 +124,10 @@ Browser checks:
 - checkboxes are wrapped in labels;
 - the result list is labelled by the panel heading;
 - every "Add to project" button names its record;
+- the first reason is shown and the rest sit in a native "N more reasons" disclosure (keyboard and screen-reader
+  operable). This is the mobile length fix from R4.1;
+- title links announce "(opens in a new tab)";
+- after "Add to project", focus returns to the panel heading and the status names the added record;
 - no horizontal overflow at 375 px;
 - no console errors.
 
@@ -156,7 +177,7 @@ as an unticked context option.
 | Phase | Scope | Depends on |
 |---|---|---|
 | R4.0 (this branch) | Panel, explicit context (references, question, objectives, topics), manifest-based matching, existing import | Library R1 backend + manifest in production; certified origin configured |
-| R4.1 | Workspace staging; owner review on real projects; VoiceOver; shorter explanations on mobile (first two reasons, "more" toggle) | R4.0 |
+| R4.1 | Workspace staging; owner review on real projects; VoiceOver (shorter explanations on mobile: done on this branch) | R4.0 |
 | R4.2 | Topic picker from the Library's own fields and series (controlled vocabulary) instead of free text | R4.1 |
 | R4.3 | Research resources (foundation documents, knowledge-base protocols as methods, Hub articles) once the Library R3 types are live. Needs a resource section in the manifest | Library R3 release; KB guides qualifying |
 | R4.4 (optional, decision) | Richer text matching: an abstract-terms column in the public manifest (Library change, public data only) | Owner decision |
