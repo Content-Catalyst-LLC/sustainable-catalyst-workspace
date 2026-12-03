@@ -4,6 +4,7 @@ on:
     paths:
       - backend/requirements.txt
       - backend/tests/test_sc_library_analysis_integration.py
+      - backend/app/investigative_research_workspace.py
       - .github/workflows/sc-library-analysis-integration.yml
   workflow_dispatch:
 permissions:

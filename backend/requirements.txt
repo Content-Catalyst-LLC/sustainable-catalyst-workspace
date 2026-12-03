@@ -11,4 +11,4 @@ sympy==1.14.0
 PyJWT[crypto]==2.10.1
 cryptography==46.0.3
 # Shared Library analysis (SC-DISCOVERY-01 D-D, SC-013). Pinned to a Library commit; archive URL because the image has no git.
-sc-library-analysis @ https://github.com/Content-Catalyst-LLC/sustainable-catalyst-library/archive/a89e7e3281cdd1a7b67613698fe2a4dc6e7e6a31.tar.gz#subdirectory=library-backend/packages/sc-library-analysis
+sc-library-analysis @ https://github.com/Content-Catalyst-LLC/sustainable-catalyst-library/archive/80d5d504055a286d411495ad57357dd6b49c44e0.tar.gz#subdirectory=library-backend/packages/sc-library-analysis
