@@ -338,3 +338,104 @@ def test_anchors_need_a_strong_match():
     cat = pd.parse_manifest(manifest())
     out = pd.suggest(cat, _pkg('Peat carbon'), {'useQuestion': True})  # two terms, weak: no anchor expansion
     assert not any(r['basis'].get('via') for res in out['results'] for r in res['reasons'])
+
+
+# --- relevance: question vocabulary and field coherence (ranking only) --------------------------------------------
+
+def test_generic_question_words_are_ignored_and_field_coherence_only_reorders(monkeypatch):
+    cat = pd.parse_manifest(manifest())
+    assert 'drive' not in [t for t in pd.terms('What drives carbon storage?') if t not in pd._QUESTION_STOP]
+    pkg, ctx = _pkg('How do coastal wetlands and seagrass meadows store blue carbon?'), {'useQuestion': True}
+    monkeypatch.setattr(pd, 'FIELD_COHERENCE', 0.0)
+    flat = {r['recordId']: r['reasons'] for r in pd.suggest(cat, pkg, ctx)['results']}
+    monkeypatch.setattr(pd, 'FIELD_COHERENCE', 1.0)
+    out = pd.suggest(cat, pkg, ctx)['results']
+    assert {r['recordId']: r['reasons'] for r in out} == flat  # same suggestions, same explanations
+    assert all(r['field'] == 'Natural Science' for r in out[:2])
+
+
+# --- privacy, permissions and project-context isolation ------------------------------------------------------------
+
+def test_manifest_request_carries_no_credentials_cookies_or_project_data(monkeypatch):
+    sent = []
+    monkeypatch.setattr(pd, '_loader', None)
+    monkeypatch.setattr(ld, '_url', lambda path, params=None: 'https://library.test' + path)
+
+    class Fake:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self, n): return b'{}'
+    monkeypatch.setattr(pd, 'build_opener', lambda *_: type('O', (), {
+        'open': lambda self, req, timeout: sent.append(req) or Fake()})())
+    pd._fetch_manifest()
+    req = sent[0]
+    assert req.get_method() == 'GET' and req.data is None and req.full_url == 'https://library.test' + pd.MANIFEST_PATH
+    assert {k.lower() for k, _ in req.header_items()} == {'accept', 'user-agent'}
+
+
+def test_project_text_never_reaches_logs(env, caplog):
+    import logging
+    env['mp'].setenv(pd.FLAG, '1')
+    caplog.set_level(logging.DEBUG)
+    pid = project(env, objectives=('CONFIDENTIAL-OBJECTIVE-7f3a',))
+    rev = dash(env, pid)['project']['revision']
+    call(env, 'POST', f'/research-projects/api/projects/{pid}/overview', json={
+        'expectedProjectRevision': rev, 'researchQuestion': 'CONFIDENTIAL-QUESTION-9c1e wetland carbon storage',
+        'objectives': ['CONFIDENTIAL-OBJECTIVE-7f3a'], 'status': 'active', 'milestones': []})
+    caplog.clear()  # only discovery activity is under test
+    assert save_context(env, pid, useQuestion=True, useObjectives=True, topics=['CONFIDENTIAL-TOPIC-22b0']).status_code == 200
+    assert discovery(env, pid).status_code == 200
+    assert 'CONFIDENTIAL' not in caplog.text
+
+
+def test_one_owners_projects_are_isolated_from_each_other(env):
+    env['mp'].setenv(pd.FLAG, '1')
+    a = project(env)
+    b = project(env, key='5d0e9c1b-3a2f-4e6d-8b7c-9a1f2e3d4c5b')
+    add_reference(env, b, 13)
+    assert save_context(env, a, references=['wordpress:1:post:13']).status_code == 422  # B's reference, not A's
+    assert save_context(env, b, references=['wordpress:1:post:13']).status_code == 200
+    view_a = discovery(env, a).json()
+    assert view_a['state'] == 'no-context' and view_a['available']['references'] == []
+    assert [r['recordId'] for r in discovery(env, b).json()['results']][0] == 'wordpress:1:post:16'
+
+
+def test_signed_out_and_cross_owner_writes_are_refused(env):
+    env['mp'].setenv(pd.FLAG, '1')
+    pid = project(env)
+    rev = dash(env, pid)['project']['revision']
+    path = f'/research-projects/api/projects/{pid}/discovery/context'
+    assert call(env, 'POST', path, who=None, json={'expectedProjectRevision': rev, 'useQuestion': True}).status_code == 401
+    assert call(env, 'POST', path, who='someone-else', json={'expectedProjectRevision': rev, 'useQuestion': True}).status_code == 404
+    assert dash(env, pid)['project']['revision'] == rev
+
+
+# --- Citation Studio integration ("Add to project") ----------------------------------------------------------------
+
+def test_add_to_project_rejects_stale_revision_and_unverifiable_records_without_changing_the_project(env):
+    env['mp'].setenv(pd.FLAG, '1')
+    pid = project(env)
+    rev = dash(env, pid)['project']['revision']
+    imp = f'/publication/citations/projects/{pid}/import-library'
+    assert call(env, 'POST', imp, json={'recordId': 'wordpress:1:post:12', 'expectedProjectRevision': rev - 1}).status_code == 409
+
+    def withdrawn(path, params=None, *, loader=None):  # the Library now reports the record as not public
+        obj = research_object(path.rsplit('/', 1)[1].replace('%3A', ':'))
+        obj['publication'] = {**obj['publication'], 'status': 'draft'}
+        return obj
+    env['mp'].setattr(ld, '_fetch', withdrawn)
+    r = call(env, 'POST', imp, json={'recordId': 'wordpress:1:post:12', 'expectedProjectRevision': rev})
+    assert r.status_code == 404
+    assert dash(env, pid)['project']['revision'] == rev
+
+
+def test_add_to_project_twice_keeps_a_single_reference(env):
+    env['mp'].setenv(pd.FLAG, '1')
+    pid = project(env)
+    add_reference(env, pid, 12)
+    rev = dash(env, pid)['project']['revision']
+    r = call(env, 'POST', f'/publication/citations/projects/{pid}/import-library',
+             json={'recordId': 'wordpress:1:post:12', 'expectedProjectRevision': rev})
+    items = __import__('app.citation_studio', fromlist=['x']).collection(_package(env, pid))['items']
+    assert sum(i['provenance'].get('libraryRecordId') == 'wordpress:1:post:12' for i in items) == 1, r.status_code

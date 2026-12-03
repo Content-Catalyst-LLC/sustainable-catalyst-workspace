@@ -97,10 +97,62 @@ a small sweep (weights 0.35–3.0, thresholds 0.20–0.30, 3–5 anchors). Gains
 modest. Question-only matching stays weaker than reference-seeded matching while the manifest carries no abstracts
 (decision R4.4).
 
+**Realistic research questions** (`dev/sc-discovery-01-r4/questions.json`):
+- 30 hand-written questions across 9 fields;
+- each was labelled with its intended field and acceptable series before any results were seen;
+- `evaluate_questions.py` runs the set and writes an owner review sheet (criterion Q2).
+
+| 30 questions, question only | Start of 2026-12-03 | + question stopwords | + field coherence 1.0 (current) |
+|---|---|---|---|
+| Field precision P@3 | 0.747 | 0.759 | **0.816** |
+| Field precision P@8 | 0.639 | 0.651 | **0.737** |
+| Series precision P@8 | 0.483 | 0.491 | **0.547** |
+| On-series result in top 3 | 0.933 | 0.933 | 0.933 |
+| MRR of first on-series result | 0.834 | 0.851 | **0.884** |
+| Empty lists | 1 | 1 | 1 |
+| Explanations verified | 733/733 | 759/759 | 785/785 |
+
+The leave-one-out title test above also improves with these changes: same-series hits per list 2.39 → 2.50, same field
+58.7 → 62.3 %. Reference-seeded lists are unchanged.
+
+- **Question stopwords:** generic research-question vocabulary ("drive", "affect", "make", "role", …) is ignored, in the
+  question and objectives only. Article vectors are unchanged.
+- **Field coherence:** a ranking-only factor, `score × (1 + 1.0 × share of the context's direct text-match weight in
+  the item's field)`. It reorders; it never adds or removes a suggestion or changes an explanation (tested).
+  - The cost to interdisciplinary questions was measured on 6 cross-field questions: distinct fields per list fall from 3.33 to 2.67 at weight 1.0 (2.50 at 2.0).
+  - Both named fields still appear in each list, which is why 1.0 was chosen over 2.0, even though 2.0 scores slightly higher.
+- **Tried and rejected:**
+  - tag-phrase matching from the question: it lowered field precision and filled honest empty lists with weak matches;
+  - two-letter terms ("pH", "AI"): no gain.
+- **The one empty list is correct.** The antibiotic-resistance question has no coverage in the Library (no article
+  title or tag mentions antibiotics or bacteria). The panel says "No suggestions for this context" rather than forcing a weak match.
+
+**Research workflow loop** (simulated):
+- Start from the question. Each round the researcher adds the highest-ranked on-series suggestion through
+  "Add to project", then selects every added reference plus the question.
+- Over 5 rounds, 29 of 30 questions collect 5 on-series references; the one that stalls is the uncovered question.
+- The accepted item is first in the list 83 % of the time (mean rank 1.21).
+- End to end through the prototype's real routes and the real Citation Studio import:
+  - first request about 250 ms (manifest load), then 2 ms per request;
+  - imports take 9–13 ms;
+  - added references are never suggested back.
+- Finding: accepting suggestions blindly drifts, because each accepted item becomes context. For the ocean-pH question, an
+  off-target first pick (a climate-model article) pulled the next rounds toward modelling. Good first results therefore
+  matter more than per-list metrics suggest, and the explanation line is what lets a researcher reject a weak first pick.
+
+**R4.4 evidence (simulated offline, local stack only):**
+- Method: each article's 12/25/50 most distinctive full-text terms were added to the catalogue, standing in for a public abstract-terms column.
+- Gains are small:
+  - series P@8 +0.005;
+  - on-series in top 3: 0.933 → 0.967;
+  - the ocean-pH question's target moves from rank 5 to 2.
+- The remaining question-only errors are vocabulary gaps (for example "seawater", "dioxide", "pH" appear in no title or tag) and topic breadth, more than ranking.
+- Recommendation: **defer R4.4.** Don't change the public manifest for this. Revisit after the owner reviews real projects (Q2).
+
 End to end through the dashboard API: about 15 ms warm. The first request after a cache expiry fetches and parses
 the manifest: about 0.4 s locally, 0.9 MB.
 
-Tests: `backend/tests/test_sc_discovery01_r4_project_discovery.py` (12). They cover:
+Tests: `backend/tests/test_sc_discovery01_r4_project_discovery.py` (21). They cover:
 - flag off: routes 404 and the page is byte-identical;
 - the panel's placement;
 - no context means no Library request;
@@ -111,7 +163,20 @@ Tests: `backend/tests/test_sc_discovery01_r4_project_discovery.py` (12). They co
 - owner isolation, write Origin and revision checks;
 - the Library being unavailable;
 - manifest validation;
-- the saved context is revisioned and leaves the research profile untouched.
+- the saved context is revisioned and leaves the research profile untouched;
+- anchor expansion names its anchor and never suggests project items back;
+- field coherence only reorders;
+- privacy:
+  - the manifest request is a bodiless GET with only `Accept` and `User-Agent`, and no cookies, credentials or project data;
+  - no question, objective or topic text appears in any log record (P2);
+- isolation:
+  - a reference from one of an owner's projects can't be selected in another of their projects;
+  - one project's context never appears in another's;
+  - signed-out writes get 401, another owner's writes get 404, and the revision is unchanged;
+- Citation Studio:
+  - a stale revision gets 409;
+  - a record the Library no longer reports as public gets 404, and the project is unchanged;
+  - adding the same record twice keeps one reference.
 
 Regression suites pass: research projects, Citation Studio, Library discovery and the Reporting Studio routes (100 tests).
 

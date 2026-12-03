@@ -50,6 +50,7 @@ MANIFEST_PATH = '/api/library/v1/recommendations/manifest'
 MANIFEST_COLUMNS = ['wordpress_post_id', 'title', 'url', 'field', 'series', 'tags', 'published']
 REASON_CODES = ['shared_tags', 'same_series', 'same_field', 'similar_text']
 EVIDENCE = {'shared_tags': 'inferred', 'similar_text': 'inferred', 'context_terms': 'inferred', 'topic_tag': 'inferred',
+
             'same_series': 'classification', 'same_field': 'classification',
             'topic_field': 'classification', 'topic_series': 'classification'}
 RECORD_PREFIX = 'wordpress:1:post:'  # Library catalogue identity of a main-site publication; re-verified on import
@@ -66,6 +67,10 @@ TEXT_WEIGHT = 0.6
 ANCHOR_COS = 0.30
 ANCHOR_MAX = 3
 ANCHOR_WEIGHT = 0.8
+# Question text: generic research-question vocabulary is ignored in the question only (article vectors unchanged).
+USE_QUESTION_STOP = True
+# Ranking-only factor: favour the field where the context's direct text matches concentrate (reasons unchanged).
+FIELD_COHERENCE = 1.0
 NOTE = ('Suggestions are computed from the project context you selected. They are not established research '
         'relationships, and nothing about this project is sent to the Library.')
 
@@ -108,6 +113,11 @@ who whom why will with would you your yours yourself yourselves how what whether
 study studies research project projects question questions objective objectives analysis analyse analyze understand
 understanding explore exploring examine examining assess assessing evaluate evaluating role effect effects impact
 impacts new approach approaches based towards toward between case cases'''.split())
+_QUESTION_STOP = set('''able affect affects better change changes close control controls create creates current
+currently develop develops different do drive drives effective effectiveness factor factors find found good help
+helps how improve improves increase influence influences keep keeps key make makes matter mean means might much
+need needs play plays possible practice predict predicts provide provides reliable reveal reveals shape shapes
+should way ways whether why work works'''.split())
 _POSSESSIVE = re.compile(r"(?<=[^\W\d_])['’ʼ]s\b", re.IGNORECASE)
 _APOSTROPHE = re.compile(r"(?<=[^\W\d_])['’ʼ](?=[^\W\d_])")
 
@@ -322,9 +332,12 @@ def suggest(cat: Catalogue, package: dict, context: dict, limit: int = LIMIT) ->
                 e['reasons'].append(reason)
 
     anchors: list[tuple[float, int, str, str]] = []  # (cosine, post id, kind, label)
+    text_mass: dict[str, float] = {}
     for kind, label, text in texts:
         q: dict[str, float] = {}
         for t in terms(text):
+            if USE_QUESTION_STOP and kind != 'topics' and t in _QUESTION_STOP:
+                continue
             if t in cat.idf:
                 q[t] = q.get(t, 0) + 1.0
         if not q:
@@ -345,6 +358,7 @@ def suggest(cat: Catalogue, package: dict, context: dict, limit: int = LIMIT) ->
                 continue
             e = entry(pid)
             e['score'] += TEXT_WEIGHT * cos
+            text_mass[pub.field] = text_mass.get(pub.field, 0.0) + cos
             if len(shared) >= 3 or cos >= ANCHOR_COS:
                 anchors.append((cos, pid, kind, label))
             words = sorted(shared, key=lambda t: -vec[t] * pub.vector[t])[:4]
@@ -386,6 +400,10 @@ def suggest(cat: Catalogue, package: dict, context: dict, limit: int = LIMIT) ->
             e['score'] += 0.15 * len(hits)  # a topic named exactly as a field, series or tag counts on its own
             e['reasons'].append({'basis': {'kind': 'topics', 'label': 'your topics'}, 'codes': hits})
 
+    total_mass = sum(text_mass.values())
+    if FIELD_COHERENCE and total_mass:
+        for pid, e in acc.items():
+            e['score'] *= 1.0 + FIELD_COHERENCE * text_mass.get(cat.publications[pid].field, 0.0) / total_mass
     seed_ids = {pid for _, pid in seeds if pid is not None}
     pool = [(pid, e) for pid, e in acc.items() if pid not in seed_ids and e['reasons']
             and cat.publications[pid].record_id not in in_project_ids
