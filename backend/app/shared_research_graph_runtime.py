@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections import Counter
 from typing import Any
 from sqlalchemy.orm import Session
@@ -9,6 +10,14 @@ from .personal_research_graph_workspace import build_graph as build_personal_gra
 PROFILE_SCHEMA = "sc-shared-research-graph-runtime-profile/1.0"
 GRAPH_SCHEMA = "sc-shared-research-graph/1.0"
 VERSION = "3.82.0"
+# Contract revision 1.1 (SC-019, gaps G1-G4): optional, additive fields. A 1.0 graph is a valid 1.1 graph and is
+# normalized exactly as before, apart from the ``contractRevision`` marker. The fields carry results computed by their
+# authoritative producers (for example sc-library-analysis ``community_graph``); the contract and runtime never derive
+# communities, weights or stability themselves.
+CONTRACT_REVISION = "1.1"
+OPTIONAL_NODE_FIELDS = ("community", "secondaryCommunities", "membershipStability", "primaryShare", "uncertain")
+OPTIONAL_EDGE_FIELDS = ("weight", "weightBasis", "evidenceStrength", "share", "uncertain", "directed")
+OPTIONAL_GRAPH_FIELDS = ("communities", "semantics", "analysis", "limitations", "guardrails")
 
 LENSES = (
     "all", "knowledge", "evidence", "sources", "data", "analysis",
@@ -52,13 +61,43 @@ def profile() -> dict[str, Any]:
         "databaseMigrationRequired": False,
         "wordpressRequired": False,
         "lenses": list(LENSES),
+        "contractRevision": CONTRACT_REVISION,
+        "optionalNodeFields": list(OPTIONAL_NODE_FIELDS),
+        "optionalEdgeFields": list(OPTIONAL_EDGE_FIELDS),
+        "optionalGraphFields": list(OPTIONAL_GRAPH_FIELDS),
+        "inferredRelationshipsDistinguished": True,
     }
+
+def _number(value: Any, *, low: float | None = None, high: float | None = None) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    if (low is not None and value < low) or (high is not None and value > high):
+        return None
+    return value
+
+
+def _optional_node_fields(node: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    if node.get("community") not in (None, ""):
+        out["community"] = str(node["community"])
+    if "secondaryCommunities" in node:
+        out["secondaryCommunities"] = [
+            {"community": str(x["community"]), **({"share": s} if (s := _number(x.get("share"), low=0, high=1)) is not None else {})}
+            for x in node.get("secondaryCommunities") or [] if isinstance(x, dict) and x.get("community") not in (None, "")]
+    for key in ("membershipStability", "primaryShare"):
+        if key in node:
+            out[key] = _number(node.get(key), low=0, high=1)
+    if "uncertain" in node:
+        out["uncertain"] = node.get("uncertain") is True
+    return out
+
 
 def _normalize_node(node: dict[str, Any], product: str = "workspace") -> dict[str, Any]:
     kind = str(node.get("kind") or "reference")
     node_id = str(node.get("id") or node.get("objectId") or "")
     return {
         **node,
+        **_optional_node_fields(node),
         "id": node_id,
         "kind": kind,
         "group": NODE_KIND_GROUPS.get(kind, kind),
@@ -68,9 +107,25 @@ def _normalize_node(node: dict[str, Any], product: str = "workspace") -> dict[st
         "provenanceInspectable": True,
     }
 
+def _optional_edge_fields(edge: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    if "weight" in edge:
+        out["weight"] = _number(edge.get("weight"), low=0)
+    if "share" in edge:
+        out["share"] = _number(edge.get("share"), low=0, high=1)
+    for key in ("weightBasis", "evidenceStrength"):
+        if edge.get(key) not in (None, ""):
+            out[key] = str(edge[key])
+    for key in ("uncertain", "directed"):
+        if key in edge:
+            out[key] = bool(edge.get(key))
+    return out
+
+
 def _normalize_edge(edge: dict[str, Any]) -> dict[str, Any]:
     return {
         **edge,
+        **_optional_edge_fields(edge),
         "source": str(edge.get("source") or ""),
         "target": str(edge.get("target") or ""),
         "relation": str(edge.get("relation") or "related-to"),
@@ -83,8 +138,13 @@ def normalize_graph(graph: dict[str, Any], *, product: str = "workspace", public
     edges = [_normalize_edge(x) for x in graph.get("edges") or [] if x.get("source") and x.get("target")]
     kinds = Counter(x["group"] for x in nodes)
     relations = Counter(x["relation"] for x in edges)
+    optional = {k: graph[k] for k in OPTIONAL_GRAPH_FIELDS if graph.get(k) is not None}
+    if "communities" in optional:
+        optional["communities"] = [dict(c, id=str(c["id"])) for c in optional["communities"] if isinstance(c, dict) and c.get("id") not in (None, "")]
     return {
+        **optional,
         "schema": GRAPH_SCHEMA,
+        "contractRevision": CONTRACT_REVISION,
         "version": VERSION,
         "graphId": str(graph.get("graphId") or f"{product}:{graph.get('projectId') or 'graph'}"),
         "sourceProduct": product,
@@ -118,6 +178,7 @@ def normalize_graph(graph: dict[str, Any], *, product: str = "workspace", public
             "automaticEvidenceRanking": False,
             "automaticCausalityInference": False,
             "silentExternalKnowledgeInsertion": False,
+            "inferredRelationshipsDistinguished": True,
         },
     }
 
