@@ -189,7 +189,7 @@ function create(){
 
   function render(container,graph,opts={}){
     state.graph=graph;state.container=container;state.lens=graph.lens||'all';state.query='';state.kindFilters.clear();state.relationFilters.clear();state.selected=null;state.hovered=null;state.zoom=1;state.panX=0;state.panY=0;state.connectedOnly=null;state.pinned.clear();
-    container.innerHTML='';container.className='shared-research-graph sgr-v3840'+(opts.inspector===false?' sgr-no-inspector':'');
+    container.innerHTML='';container.className='shared-research-graph'+(opts.legacyClass===false?'':' sgr-v3821')+' sgr-v3840'+(opts.inspector===false?' sgr-no-inspector':'');
     state.onSelect=opts.onSelect||null;const L=Object.assign({kicker:'SHARED RESEARCH GRAPH / VISUAL INTERACTION ENGINE',footLeft:'Shared renderer · product authority preserved',footRight:'Drag nodes · pan background · wheel zoom · hover neighborhood'},opts.labels||{});
     if(opts.theme==='light'||opts.theme==='dark')container.setAttribute('data-sgr-theme',opts.theme);else container.removeAttribute('data-sgr-theme');
     state.colorBy=resolveColorBy(graph,opts);state.communityFilters.clear();state.minWeight=0;state.hideUncertain=false;

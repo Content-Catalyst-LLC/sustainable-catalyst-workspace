@@ -92,7 +92,7 @@ test("the standalone stylesheet is scoped and themeable (G5)", () => {
   const strip = (s) => s.replace(/@media[^{]*\{/g, "");
   for (const m of strip(css).matchAll(/([^{}]+)\{[^{}]*\}/g)) selectors.push(...m[1].split(",").map((s) => s.trim()).filter(Boolean));
   assert.ok(selectors.length > 60);
-  const scoped = (s) => s.startsWith(":where(.sgr-v3840) ") || s.startsWith(".sgr-v3840.") || s.startsWith(".shared-research-graph.sgr-v3840")
+  const scoped = (s) => s.startsWith(":where(.sgr-v3840) ") || s === ":where(.shared-research-graph.sgr-v3840)" || s.startsWith(".sgr-v3840.") || s.startsWith(".shared-research-graph.sgr-v3840")
     || s.startsWith('[data-sgr-theme="dark"] .shared-research-graph.sgr-v3840');
   for (const s of selectors) assert.ok(scoped(s), `unscoped selector: ${s}`);
   // descendant rules carry one class of specificity so product skins override them without !important
@@ -106,6 +106,8 @@ test("embedding: per-instance arrow markers, configurable labels, selection hook
   const src = readFileSync(new URL("sc-shared-research-graph-runtime-v3840.js", ASSETS), "utf8");
   assert.doesNotMatch(src, /id="sgr-arrow"/); // a fixed id breaks arrows when several graphs share a page
   assert.match(src, /'-arrow\)'/);
+  // the v3.82.1 class stays on the container by default so existing product skins (Workspace shell, terrain) still apply
+  assert.ok(src.includes("opts.legacyClass===false?'':' sgr-v3821'"));
   for (const key of ["opts.labels", "opts.onSelect", "opts.onEdgeSelect", "opts.inspector===false", "sc:research-object-selected", "opts.title"]) {
     assert.ok(src.includes(key), key);
   }

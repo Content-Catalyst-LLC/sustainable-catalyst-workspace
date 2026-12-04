@@ -61,9 +61,16 @@ Core. No Core change or release is part of this draft.
 - **Workspace consumers.** The terrain (`sc-shared-research-terrain-v3823.js`), the research-graph factory and the
   public surface wrap or call the runtime through `create().render()` and its DOM classes. v3.84.0 keeps those classes
   and that API.
+- **Legacy class.** The container keeps the v3.82.1 class `sgr-v3821` by default, so existing product skins keep
+  applying. Pass `legacyClass:false` to drop it. The container's own appearance has zero specificity
+  (`:where(...)`).
 - **Adopting it in Workspace** (a release step, not done here) needs three changes:
   1. load `…-v3840.js` as `shared.research-graph-runtime-base`;
   2. add the v3840 stylesheet after the shell stylesheet;
   3. set `data-sgr-theme="dark"` on the Workspace app root.
 
-  The local regression evidence is recorded in Workspace #95.
+  Step 3 is required: without it, the stylesheet's light theme shows inside the dark Workspace shell. With all three
+  steps, the local regression check found:
+  - the 4D terrain and the public surface are identical to v3.82.1;
+  - the 2D research map is the same apart from a near-black stage fill;
+  - community graphs show only the intended additions.

@@ -14,7 +14,11 @@
   --sgr-uncertain:#9a5b00;
   --sgr-cat-0:#2f6db5;--sgr-cat-1:#d1495b;--sgr-cat-2:#2a9d8f;--sgr-cat-3:#e09f3e;--sgr-cat-4:#7b5ea7;--sgr-cat-5:#5c946e;
   --sgr-cat-6:#c06c84;--sgr-cat-7:#3d5a80;--sgr-cat-8:#8d6a3f;--sgr-cat-9:#4f9dc9;--sgr-cat-10:#b5523b;--sgr-cat-11:#6a8f2f;
-  --sgr-font:Montserrat,Arial,sans-serif;--sgr-mono:"Courier New",monospace;
+  --sgr-font:Montserrat,Arial,sans-serif;--sgr-mono:"Courier New",monospace
+}
+/* Container appearance at zero specificity: a product skin on the same element (for example Workspace's
+   .sgr-v3821/.skt-v3822 rules) keeps its look. */
+:where(.shared-research-graph.sgr-v3840){
   background:var(--sgr-bg);color:var(--sgr-text);font-family:var(--sgr-font);position:relative;min-height:640px;
   border:1px solid var(--sgr-line);box-sizing:border-box;max-width:100%
 }
