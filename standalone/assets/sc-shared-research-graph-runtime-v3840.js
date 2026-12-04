@@ -1,6 +1,7 @@
 (function(root){'use strict';
 const VERSION='3.84.0';
 const NS='http://www.w3.org/2000/svg';
+let INSTANCES=0;
 
 function unique(xs){return Array.from(new Set(xs.filter(Boolean)))}
 function clamp(v,a,b){return Math.max(a,Math.min(b,v))}
@@ -33,6 +34,7 @@ function encodings(g){const nodes=(g&&g.nodes)||[],edges=(g&&g.edges)||[];return
 const helpers=Object.freeze({PALETTE_SIZE,hasCommunities,communityOrder,communityIndex,communityLabel,resolveColorBy,clusterKey,isUncertain,maxWeight,edgeWidth,edgeDirected,edgeClass,edgeQualifiers,edgeDescription,encodings});
 
 function create(){
+  const uid='sgr'+(++INSTANCES)+'-'+(hash(String(Math.random()))%100000);
   let state={
     graph:null,lens:'all',query:'',kindFilters:new Set(),relationFilters:new Set(),
     selected:null,hovered:null,zoom:1,panX:0,panY:0,layout:'force',
@@ -156,6 +158,7 @@ function create(){
 
   function inspect(n,edges,inspector){
     state.selected=n?n.id:null;
+    if(n){if(typeof state.onSelect==='function'){try{state.onSelect(n,state.graph)}catch(_e){}}if(state.container){try{state.container.dispatchEvent(new CustomEvent('sc:research-object-selected',{bubbles:true,detail:{node:n,graph:state.graph}}))}catch(_e){}}}
     if(!n){inspector.innerHTML='<h3>RESEARCH INSPECTOR</h3><p>Select a node to inspect context, provenance and direct relationships.</p>';return}
     const direct=edges.filter(e=>e.source===n.id||e.target===n.id);
     inspector.innerHTML='<h3>RESEARCH INSPECTOR</h3><span class="sgr-type"></span><h4></h4><p class="sgr-summary"></p><hr><h3>PROVENANCE</h3><p class="sgr-prov"></p><hr><h3>DIRECT TRACE</h3><div class="sgr-trace"></div><hr><button class="sgr-action" data-connected>Show only connected</button><button class="sgr-action" data-pin>Pin / unpin</button>';
@@ -186,13 +189,14 @@ function create(){
 
   function render(container,graph,opts={}){
     state.graph=graph;state.container=container;state.lens=graph.lens||'all';state.query='';state.kindFilters.clear();state.relationFilters.clear();state.selected=null;state.hovered=null;state.zoom=1;state.panX=0;state.panY=0;state.connectedOnly=null;state.pinned.clear();
-    container.innerHTML='';container.className='shared-research-graph sgr-v3840';
+    container.innerHTML='';container.className='shared-research-graph sgr-v3840'+(opts.inspector===false?' sgr-no-inspector':'');
+    state.onSelect=opts.onSelect||null;const L=Object.assign({kicker:'SHARED RESEARCH GRAPH / VISUAL INTERACTION ENGINE',footLeft:'Shared renderer · product authority preserved',footRight:'Drag nodes · pan background · wheel zoom · hover neighborhood'},opts.labels||{});
     if(opts.theme==='light'||opts.theme==='dark')container.setAttribute('data-sgr-theme',opts.theme);else container.removeAttribute('data-sgr-theme');
     state.colorBy=resolveColorBy(graph,opts);state.communityFilters.clear();state.minWeight=0;state.hideUncertain=false;
     const enc=encodings(graph),cidx=communityIndex(graph),maxW=maxWeight(graph.edges);
 
-    const head=document.createElement('div');head.className='sgr-head';head.innerHTML='<div><span class="sgr-kicker">SHARED RESEARCH GRAPH / VISUAL INTERACTION ENGINE</span><strong></strong><small></small></div><div class="sgr-head-actions"><input type="search" placeholder="Search graph…" data-sgr-search><button data-fullscreen>Full screen</button><button data-sgr-reset>Reset</button></div>';
-    head.querySelector('strong').textContent=(graph.project&&graph.project.title)||'Research graph';head.querySelector('small').textContent=opts.subtitle||(graph.publicDemo?'Interactive public demonstration':'Project-owned research graph');container.appendChild(head);
+    const head=document.createElement('div');head.className='sgr-head';head.innerHTML='<div><span class="sgr-kicker"></span><strong></strong><small></small></div><div class="sgr-head-actions"><input type="search" placeholder="Search graph…" data-sgr-search><button data-fullscreen>Full screen</button><button data-sgr-reset>Reset</button></div>';
+    head.querySelector('.sgr-kicker').textContent=L.kicker;head.querySelector('strong').textContent=opts.title||(graph.project&&graph.project.title)||'Research graph';head.querySelector('small').textContent=opts.subtitle||(graph.publicDemo?'Interactive public demonstration':'Project-owned research graph');container.appendChild(head);
 
     const toolbar=document.createElement('div');toolbar.className='sgr-toolbar';toolbar.innerHTML='<div class="sgr-layouts"><button data-layout="force" class="active">Force</button><button data-layout="cluster">Clusters</button><button data-layout="timeline">Timeline</button><button data-layout="provenance">Provenance</button></div><div><button data-toggle-labels>Labels</button><button data-toggle-edges>Edge labels</button><button data-collapse>Collapse groups</button>'+(enc.communities?'<button data-color-by>Colour</button>':'')+'</div>';container.appendChild(toolbar);
 
@@ -202,7 +206,7 @@ function create(){
     const body=document.createElement('div');body.className='sgr-body';const left=document.createElement('aside');left.className='sgr-filters';const stage=document.createElement('div');stage.className='sgr-stage';const right=document.createElement('aside');right.className='sgr-inspector';body.append(left,stage,right);container.appendChild(body);
 
     const mini=document.createElement('div');mini.className='sgr-minimap';stage.appendChild(mini);
-    const foot=document.createElement('div');foot.className='sgr-foot';foot.innerHTML='<span>Shared renderer · product authority preserved</span><span>Drag nodes · pan background · wheel zoom · hover neighborhood</span>';container.appendChild(foot);
+    const foot=document.createElement('div');foot.className='sgr-foot';foot.innerHTML='<span></span><span></span>';foot.children[0].textContent=L.footLeft;foot.children[1].textContent=L.footRight;container.appendChild(foot);
 
     function renderLens(){lensbar.innerHTML='';['all'].concat(graph.availableLenses||[]).forEach(l=>{const b=document.createElement('button');b.type='button';b.textContent=l;b.className=(state.lens===l?'active':'');b.onclick=()=>opts.onLens&&opts.onLens(l);lensbar.appendChild(b)})}
 
@@ -251,16 +255,17 @@ function create(){
       if(!nodes.length){const empty=document.createElement('p');empty.textContent='No nodes match the current graph filters.';stage.appendChild(empty);return}
 
       const svg=document.createElementNS(NS,'svg');svg.setAttribute('viewBox',`0 0 ${w} ${h}`);svg.classList.add('sgr-canvas');
-      const defs=document.createElementNS(NS,'defs');defs.innerHTML='<marker id="sgr-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z"></path></marker>';svg.appendChild(defs);
+      const defs=document.createElementNS(NS,'defs');defs.innerHTML='<marker id="'+uid+'-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z"></path></marker>';svg.appendChild(defs);
       const world=document.createElementNS(NS,'g');world.setAttribute('transform',`translate(${state.panX} ${state.panY}) scale(${state.zoom})`);svg.appendChild(world);
 
       edges.forEach((e,idx)=>{
         const a=pos.get(e.source),b=pos.get(e.target);if(!a||!b)return;
         const dx=b.x-a.x,dy=b.y-a.y,mx=(a.x+b.x)/2,my=(a.y+b.y)/2,curve=((idx%5)-2)*18;
         const nx=-dy/Math.max(1,Math.sqrt(dx*dx+dy*dy)),ny=dx/Math.max(1,Math.sqrt(dx*dx+dy*dy)),cx=mx+nx*curve,cy=my+ny*curve;
-        const p=document.createElementNS(NS,'path');p.setAttribute('d',`M ${a.x} ${a.y} Q ${cx} ${cy} ${b.x} ${b.y}`);p.setAttribute('class',edgeClass(e)+(focus&&!(focusSet.has(e.source)&&focusSet.has(e.target))?' dim':'')+(focus&&(e.source===focus||e.target===focus)?' focus':''));if(edgeDirected(e))p.setAttribute('marker-end','url(#sgr-arrow)');
+        const p=document.createElementNS(NS,'path');p.setAttribute('d',`M ${a.x} ${a.y} Q ${cx} ${cy} ${b.x} ${b.y}`);p.setAttribute('class',edgeClass(e)+(focus&&!(focusSet.has(e.source)&&focusSet.has(e.target))?' dim':'')+(focus&&(e.source===focus||e.target===focus)?' focus':''));if(edgeDirected(e))p.setAttribute('marker-end','url(#'+uid+'-arrow)');
         const sw=edgeWidth(e,maxW);if(sw!=null)p.style.strokeWidth=sw+'px';
         if(enc.weights||enc.inferred){const et=document.createElementNS(NS,'title');et.textContent=edgeDescription(e);p.appendChild(et)}
+        if(typeof opts.onEdgeSelect==='function'){p.classList.add('selectable');p.setAttribute('tabindex','0');const pick=()=>{try{opts.onEdgeSelect(e,graph)}catch(_e){}};p.addEventListener('click',ev=>{ev.stopPropagation();pick()});p.addEventListener('keydown',ev=>{if(ev.key==='Enter')pick()})}
         world.appendChild(p);
         if(state.showEdgeLabels){const t=document.createElementNS(NS,'text');t.setAttribute('x',cx);t.setAttribute('y',cy);t.setAttribute('class','sgr-edge-label');t.textContent=e.relation;world.appendChild(t)}
       });

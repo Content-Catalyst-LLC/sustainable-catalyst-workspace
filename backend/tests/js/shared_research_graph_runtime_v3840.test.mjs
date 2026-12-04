@@ -92,8 +92,22 @@ test("the standalone stylesheet is scoped and themeable (G5)", () => {
   const strip = (s) => s.replace(/@media[^{]*\{/g, "");
   for (const m of strip(css).matchAll(/([^{}]+)\{[^{}]*\}/g)) selectors.push(...m[1].split(",").map((s) => s.trim()).filter(Boolean));
   assert.ok(selectors.length > 60);
-  for (const s of selectors) assert.ok(s.startsWith(".sgr-v3840") || s.startsWith(".shared-research-graph.sgr-v3840"), `unscoped selector: ${s}`);
+  const scoped = (s) => s.startsWith(":where(.sgr-v3840) ") || s.startsWith(".sgr-v3840.") || s.startsWith(".shared-research-graph.sgr-v3840")
+    || s.startsWith('[data-sgr-theme="dark"] .shared-research-graph.sgr-v3840');
+  for (const s of selectors) assert.ok(scoped(s), `unscoped selector: ${s}`);
+  // descendant rules carry one class of specificity so product skins override them without !important
+  assert.ok(selectors.filter((s) => s.startsWith(":where(.sgr-v3840) ")).length > 60);
   assert.match(css, /data-sgr-theme="dark"/);
   assert.match(css, /prefers-color-scheme:\s*dark/);
   for (let i = 0; i < H.PALETTE_SIZE; i++) assert.match(css, new RegExp(`--sgr-cat-${i}:`));
+});
+
+test("embedding: per-instance arrow markers, configurable labels, selection hooks and product inspectors", () => {
+  const src = readFileSync(new URL("sc-shared-research-graph-runtime-v3840.js", ASSETS), "utf8");
+  assert.doesNotMatch(src, /id="sgr-arrow"/); // a fixed id breaks arrows when several graphs share a page
+  assert.match(src, /'-arrow\)'/);
+  for (const key of ["opts.labels", "opts.onSelect", "opts.onEdgeSelect", "opts.inspector===false", "sc:research-object-selected", "opts.title"]) {
+    assert.ok(src.includes(key), key);
+  }
+  assert.doesNotMatch(src, /workspace-api|sustainablecatalyst\.com|fetch\(/); // no product endpoints or network access
 });
