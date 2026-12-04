@@ -1,6 +1,6 @@
 {
  "$schema": "https://json-schema.org/draft/2020-12/schema",
- "$id": "https://schemas.sustainablecatalyst.com/sc-shared-research-graph/1.1",
+ "$id": "https://sustainablecatalyst.com/schemas/sc-shared-research-graph-1.1.schema.json",
  "title": "Shared research graph (sc-shared-research-graph/1.0, revision 1.1 optional fields)",
  "description": "Language-neutral form of the contract implemented by Workspace backend/app/shared_research_graph_contract.py (SC-019). Revision 1.1 fields are optional, so every 1.0 graph is valid. Producers supply scientific values; the runtime only displays them. Additional properties are allowed so products can carry their own context.",
  "type": "object",
