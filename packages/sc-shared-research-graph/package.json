@@ -1,0 +1,15 @@
+{
+  "name": "@sustainable-catalyst/shared-research-graph",
+  "version": "3.84.0",
+  "private": true,
+  "description": "Authoritative shared research graph runtime (SC-019): one interactive network renderer for Sustainable Catalyst products. Dependency-free browser script and standalone themeable stylesheet.",
+  "browser": "dist/sc-shared-research-graph-runtime.js",
+  "style": "dist/sc-shared-research-graph-runtime.css",
+  "files": ["dist/", "tools/vendor_runtime.py", "README.md"],
+  "scContractSchema": "schemas/sc-shared-research-graph-1.1.schema.json",
+  "dependencies": {},
+  "scContract": "sc-shared-research-graph/1.0",
+  "scContractRevision": "1.1",
+  "scDecision": "SC-019",
+  "scConsumers": ["workspace", "research-library", "research-hub", "lab-graph-studio"]
+}
