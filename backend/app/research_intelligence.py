@@ -46,7 +46,7 @@ SCHEMA = 'sc-workspace-research-intelligence/1.0'
 EXPORT_SCHEMA = 'sc-workspace-research-intelligence-export/1.0'
 COMMUNITY_SCHEMA = 'sc-library-topic-communities/1.0'
 PROGRAMME = 'SC-RI-01'
-GRAPH_PUBLICATIONS = 30      # strongest coupled publications drawn in the network (all are listed)
+GRAPH_PUBLICATIONS = 80      # related publications carried in the network data; the page draws a filtered subset
 STATIC = Path(__file__).resolve().parent / 'static' / 'sc-shared-research-graph'
 LOCK_SCHEMA = 'sc-shared-research-graph-runtime-lock/1.0'
 
@@ -111,6 +111,60 @@ def _community_index(result: dict | None, labels: dict[str, str] | None) -> dict
             'method': result.get('method') or {}, 'fingerprint': result.get('input_fingerprint_sha256'),
             'limitations': list(result.get('limitations') or []), 'stability': result.get('stability_semantics'),
             'review': result.get('review_status') or 'pending-expert-review'}
+
+
+MEASURES = [
+    {'id': 'coupling', 'name': 'Bibliographic coupling',
+     'definition': 'A public publication and this project cite the same sources. Salton = shared / √(refs_a × refs_b); '
+                   'Jaccard = shared / union; IDF weights rarer shared sources more.',
+     'plain': 'Two works that rely on the same sources are probably about related questions. The more sources they '
+              'share, relative to how many each cites, the stronger the link.',
+     'example': 'If this project cites 10 sources and a Library article cites 20, and 5 are the same, Salton is '
+                '5 / √(10 × 20) ≈ 0.35 and Jaccard is 5 / 25 = 0.20.',
+     'limits': ['It shows shared reading, not shared conclusions: two works can cite the same source to disagree.',
+                'Long reference lists share more by chance; Salton and Jaccard correct for this only partly.',
+                'Very widely cited sources are excluded as foundational, so classic texts do not link everything.']},
+    {'id': 'cocitation', 'name': 'Co-citation',
+     'definition': 'Two of this project\'s sources are cited together by the same public publications (counted in the '
+                   'public corpus only; this project is not counted as a citer).',
+     'plain': 'When other authors repeatedly cite two of your sources together, those sources are seen as related by '
+              'the field, even if neither cites the other.',
+     'example': 'If three Library articles each cite both Holling (1973) and Folke (2006), the pair has a co-citation '
+                'count of 3.',
+     'limits': ['It reflects how the public corpus uses your sources, which may differ from your own reasons.',
+                'Recent sources have had less time to be cited together, so they appear weaker.',
+                'Counts are small in a corpus of this size; one publication can change the order.']},
+    {'id': 'overlap', 'name': 'Reference overlap',
+     'definition': 'How many public publications cite each project source.',
+     'plain': 'A simple count of how often each of your sources appears in the Library\'s reference lists.',
+     'example': 'A source cited by 12 Library publications is shared more widely than one cited by 2.',
+     'limits': ['A high count means widely used here, not more correct or more important in the wider literature.',
+                'Sources without a DOI, URL or Library record cannot be matched and always count zero.']},
+    {'id': 'influence', 'name': 'Influence ordering',
+     'definition': 'Project sources ordered by public citing publications, then by the number of project sources they '
+                   'are co-cited with. Descriptive only.',
+     'plain': 'Puts first the sources that connect your reading list most to the rest of the Library.',
+     'example': 'A source cited by 8 publications and co-cited with 4 of your other sources comes before one cited by 8 '
+                'and co-cited with 1.',
+     'limits': ['It is an ordering of this collection within this corpus, not a measure of quality or impact.']},
+    {'id': 'fields', 'name': 'Interdisciplinary connections',
+     'definition': 'Library fields of the publications that cite or couple with project sources. A source cited in two '
+                   'or more fields is a bridging source.',
+     'plain': 'Shows where in the Library your sources are used, and which of them connect different fields.',
+     'example': 'A resilience text cited by articles in Sustainable Systems and in Thinking is a bridging source.',
+     'limits': ['Fields are the Library\'s editorial classification; they are broad and each publication has one.',
+                'Sources outside the Library have no field of their own.']},
+]
+
+
+def results_sha256(view: dict) -> str:
+    """Fingerprint of the analytical results (not of timestamps), to confirm a re-run reproduces them."""
+    core = {'parameters': view['parameters'], 'coverage': view['coverage'],
+            'related': [{k: p[k] for k in ('publication_record_id', 'shared_references', 'salton', 'jaccard', 'idf',
+                                           'shared_project_keys')} for p in view['related']],
+            'cocitation': [{k: c[k] for k in ('a', 'b', 'co_citing_publications')} for c in view['cocitation']],
+            'overlap': sorted((s['key'], s['publicCiters']) for s in view['sources'])}
+    return hashlib.sha256(json.dumps(core, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
 def build(collection: dict, analysis: dict, catalogue: Any | None, corpus_rows: list[dict],
@@ -197,7 +251,8 @@ def build(collection: dict, analysis: dict, catalogue: Any | None, corpus_rows: 
                         'title': p['publication_record_id'], 'url': '', 'field': '', 'series': '', 'published': ''},
                         'shared': [{'key': k, 'title': titles.get(k, k)} for k in p['shared_project_keys']],
                         'inProject': any((s.get('library') or {}).get('recordId') == p['publication_record_id'] for s in sources),
-                        'community': (m or {}).get('primary')})
+                        'community': (m or {}).get('primary'),
+                        'communityLabel': comm['labels'].get((m or {}).get('primary'), (m or {}).get('primary')) if comm and m else None})
     cocitation = [{**c, 'aTitle': titles.get(c['a'], c['a']), 'bTitle': titles.get(c['b'], c['b'])}
                   for c in analysis['cocitation_among_project_references']]
 
@@ -262,24 +317,23 @@ def build(collection: dict, analysis: dict, catalogue: Any | None, corpus_rows: 
         'related': related, 'cocitation': cocitation, 'interdisciplinary': interdisciplinary,
         'graph': graph(sources, related, cocitation, comm),
         'methods': {
-            'measures': [
-                {'name': 'Bibliographic coupling', 'definition': 'A public publication and this project cite the same '
-                 'sources. Salton = shared / √(refs_a × refs_b); Jaccard = shared / union; IDF weights rarer shared '
-                 'sources more.'},
-                {'name': 'Co-citation', 'definition': 'Two of this project\'s sources are cited together by the same '
-                 'public publications (counted in the public corpus only; this project is not counted as a citer).'},
-                {'name': 'Reference overlap', 'definition': 'How many public publications cite each project source.'},
-                {'name': 'Influence ordering', 'definition': 'Project sources ordered by public citing publications, '
-                 'then by the number of project sources they are co-cited with. Descriptive only.'},
-                {'name': 'Interdisciplinary connections', 'definition': 'Library fields of the publications that cite '
-                 'or couple with project sources. A source cited in two or more fields is a bridging source.'}],
+            'measures': MEASURES,
             'interpretation': analysis['interpretation'], 'limitations': limitations, 'uncertainty': uncertainty,
             'guardrails': analysis['guardrails'],
             'provenance': {'corpus': analysis['corpus'], 'catalogue': {'fingerprint': catalogue.fingerprint if catalogue else None,
                            'scoringVersion': catalogue.scoring_version if catalogue else None},
                            'analysisPackage': 'sc_library_analysis.shared_references (pinned Library commit)',
+                           'versions': _versions(),
                            'computedIn': 'workspace', 'persisted': False}},
     }
+
+
+def _versions() -> dict:
+    import sc_library_analysis
+    assets = renderer_assets()
+    return {'workspace': SCHEMA, 'sc_library_analysis': getattr(sc_library_analysis, '__version__', None),
+            'sharedRenderer': assets['version'] if assets else None,
+            'sharedRendererCommit': assets['workspaceCommit'] if assets else None}
 
 
 def graph(sources: list[dict], related: list[dict], cocitation: list[dict], comm: dict | None) -> dict:
@@ -302,7 +356,9 @@ def graph(sources: list[dict], related: list[dict], cocitation: list[dict], comm
         pid = 'pub:' + p['publication_record_id']
         node = {'id': pid, 'kind': 'publication', 'label': p['publication']['title'][:70],
                 'summary': ' · '.join(x for x in (p['publication']['field'], p['publication']['series']) if x),
-                'authority': 'research-library', 'sourceProduct': 'library', 'url': p['publication']['url']}
+                'authority': 'research-library', 'sourceProduct': 'library', 'url': p['publication']['url'],
+                'field': p['publication']['field'], 'series': p['publication']['series'],
+                'salton': p['salton'], 'sharedReferences': p['shared_references']}
         if comm and p['community']:
             node['community'] = p['community']
         nodes.append(node)
@@ -323,8 +379,7 @@ def graph(sources: list[dict], related: list[dict], cocitation: list[dict], comm
         'ownership': 'workspace-user-project', 'visibility': 'private-default',
         'semantics': {'explicit': 'documented citation (project bibliography or public corpus)',
                       'inferred': 'analytical relationship (coupling or co-citation), drawn dashed'},
-        'limitations': ['Shared citations indicate related literature, not agreement.',
-                        f'At most {GRAPH_PUBLICATIONS} related publications are drawn; all are listed.'],
+        'limitations': ['Shared citations indicate related literature, not agreement.'],
         'guardrails': {'agreementInferred': False, 'projectContextSentToLibrary': False}}
     if comm:
         used = sorted({n['community'] for n in nodes if n.get('community')})
@@ -355,6 +410,8 @@ def run_id(core_run: dict) -> str | None:
 def export_files(view: dict, core_run: dict, generated_at: str) -> tuple[bytes, bytes]:
     bundle = {'schema': EXPORT_SCHEMA, 'generatedAt': generated_at, 'programme': PROGRAMME,
               'reproduce': {'parameters': view['parameters'], 'corpusFingerprint': view['methods']['provenance']['corpus'],
+                            'resultsSha256': results_sha256(view),
+                            'versions': view['methods']['provenance']['versions'],
                             'catalogue': view['methods']['provenance']['catalogue'],
                             'bibliographyHash': _find_input(core_run, 'project-bibliography'),
                             'note': 'Re-running with the same bibliography, corpus fingerprint and parameters gives '
@@ -453,7 +510,8 @@ def api_export(project_id: str, body: ExportIn, request: Request):
                 'metadata': {'source': 'private-research', 'researchProjectId': project_id, 'documentRole': 'data',
                              'addedVia': PROGRAMME, 'analysisSchema': SCHEMA, 'runId': run_id(run)}})
             files.append(_file_view(project_id, object_store.artifact_metadata(object_store.store_artifact(db, owner, payload))))
-        return JSONResponse({'files': files, 'coreRun': {'resultId': run_id(run)}}, status_code=201, headers=HEADERS)
+        return JSONResponse({'files': files, 'coreRun': {'resultId': run_id(run)}, 'resultsSha256': results_sha256(view)},
+                            status_code=201, headers=HEADERS)
 
 
 # Dashboard additions (only while the flag is on; the page is byte-identical otherwise) ---------------------------

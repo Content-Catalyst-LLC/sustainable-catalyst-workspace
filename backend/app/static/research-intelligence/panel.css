@@ -29,3 +29,13 @@ label.ri-check{display:flex;gap:6px;align-items:center;font-weight:400;margin:0}
 #ri-source::backdrop{background:rgba(0,0,0,.4)}.ri-src-ref{border-left:3px solid var(--accent);padding:6px 10px;margin:8px 0}
 .ri-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 @media (max-width:640px){.ri-bar{grid-template-columns:1fr auto}.ri-bar .track{grid-column:1/-1}.ri-table{font-size:13px}}
+.ri-filters{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;border:0;padding:0;margin:8px 0}
+.ri-filters>div{display:flex;flex-direction:column;min-width:140px;flex:1 1 140px}.ri-filters label{margin:0 0 2px;font-size:13px}
+.ri-filters select,.ri-filters input{width:100%}.ri-filters .ri-filter-reset{flex:0 0 auto;min-width:0}
+button.ri-small{padding:4px 10px;font-size:13px}.ri-list .row{gap:8px;align-items:center}
+.ri-focus{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px;border-left:3px solid var(--accent);background:var(--bg);margin:8px 0}
+.ri-explain{border:1px solid var(--line);border-radius:6px;padding:6px 10px;margin:0 0 10px;font-size:14px}
+.ri-explain summary{cursor:pointer;color:var(--accent);font-weight:600}.ri-explain p,.ri-explain ul{margin:6px 0}
+.ri-explain summary:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.ri-measure h5{font:600 14px system-ui,sans-serif;margin:12px 0 2px}.ri-measure p{margin:4px 0}
+@media (max-width:640px){.ri-filters>div{min-width:100%}.ri-tabs button{flex:1 1 auto}.ri-graph{min-height:320px}}

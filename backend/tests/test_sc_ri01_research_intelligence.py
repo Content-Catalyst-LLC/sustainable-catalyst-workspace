@@ -251,3 +251,97 @@ def test_save_to_project_is_reproducible_and_uses_the_project_store(ri_env):
     # A stale project revision is refused.
     assert call(ri_env, 'POST', f'/research-projects/api/projects/{pid}/intelligence/export',
                 json={'expectedProjectRevision': rev + 7}).status_code == 409
+
+
+# B5 paging against the public client's 1 MB cap (the real HTTP path, not the test loader) ------------------------
+
+class _Response:
+    def __init__(self, raw: bytes):
+        self.raw, self.status, self.headers = raw, 200, {'Content-Length': str(len(raw))}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_a):
+        return False
+
+    def read(self, n=-1):
+        return self.raw if n < 0 else self.raw[:n]
+
+
+def _sized_library(monkeypatch, total, row_bytes, *, pad_to=None):
+    """A B4 endpoint whose pages are ``row_bytes`` per row (JSON), recording the limit of every request."""
+    from urllib.parse import parse_qs, urlsplit
+    limits = []
+
+    class Opener:
+        def open(self, request, timeout=None):
+            q = {k: v[0] for k, v in parse_qs(urlsplit(request.full_url).query).items()}
+            after, limit = int(q['after']), int(q['limit'])
+            limits.append(limit)
+            ids = list(range(after + 1, min(total, after + limit) + 1))
+            items = [{'citation_id': i, 'relation_type': 'cites', 'citing_record_id': f'p{i % 7}',
+                      'cited': {'record_id': None, 'identifier_type': 'doi', 'identifier_value': f'10.1000/{i}',
+                                'pad': 'x' * row_bytes}} for i in ids]
+            body = {'schema': ca.CORPUS_SCHEMA, 'corpus': {'citations': total, 'fingerprint_sha256': 'f' * 64},
+                    'page': {'after': after, 'limit': limit, 'count': len(items),
+                             'next_after': ids[-1] if ids and ids[-1] < total else None}, 'items': items}
+            raw = json.dumps(body).encode()
+            if pad_to is not None and len(raw) < pad_to(limit):
+                raw = raw[:-1] + b',"z":"' + b'y' * (pad_to(limit) - len(raw) - 7) + b'"}'
+            return _Response(raw)
+    monkeypatch.setattr(ld, 'build_opener', lambda *_a: Opener())
+    monkeypatch.setenv('SC_WORKSPACE_LIBRARY_PUBLIC_API_ORIGIN', 'https://' + ld.HOST)
+    ca._cache.clear()
+    return limits
+
+
+def test_paging_uses_500_rows_and_reads_every_row_once(monkeypatch):
+    limits = _sized_library(monkeypatch, total=1203, row_bytes=200)
+    corpus = ca.fetch_public_corpus()
+    assert len(corpus['rows']) == 1203 and len({r['identifier_value'] for r in corpus['rows']}) == 1203
+    assert limits == [500, 500, 500]
+
+
+def test_oversized_page_is_halved_at_the_same_position(monkeypatch):
+    limits = _sized_library(monkeypatch, total=900, row_bytes=2600)  # 500 rows ≈ 1.4 MB, 250 rows ≈ 0.7 MB
+    corpus = ca.fetch_public_corpus()
+    assert len(corpus['rows']) == 900 and len({r['identifier_value'] for r in corpus['rows']}) == 900
+    assert limits[:2] == [500, 250] and set(limits[1:]) == {250}
+
+
+@pytest.mark.parametrize('size,halved', [(1_000_000, False), (1_000_001, True)])
+def test_cap_boundary_is_exactly_one_million_bytes(monkeypatch, size, halved):
+    limits = _sized_library(monkeypatch, total=10, row_bytes=10, pad_to=lambda limit: size if limit == 500 else 2000)
+    assert len(ca.fetch_public_corpus()['rows']) == 10
+    assert limits == ([500, 250] if halved else [500])
+
+
+def test_a_single_oversized_row_fails_closed(monkeypatch):
+    from fastapi import HTTPException
+    limits = _sized_library(monkeypatch, total=3, row_bytes=1_200_000)
+    with pytest.raises(HTTPException) as err:
+        ca.fetch_public_corpus()
+    assert err.value.status_code == 502 and limits[-1] == ca.MIN_PAGE_LIMIT
+
+
+# Reproducibility of saved results ----------------------------------------------------------------------------------
+
+def test_saved_results_carry_methods_versions_and_reproduce_exactly(ri_env):
+    pid = with_refs(ri_env)
+    rev = dash(ri_env, pid)['project']['revision']
+    r = call(ri_env, 'POST', f'/research-projects/api/projects/{pid}/intelligence/export',
+             json={'expectedProjectRevision': rev, 'minShared': 2}).json()
+    bundle = json.loads(call(ri_env, 'GET', f"/research-projects/{pid}/files/{r['files'][0]['artifactId']}/content").content)
+    rep = bundle['reproduce']
+    assert rep['resultsSha256'] == r['resultsSha256']
+    assert rep['versions']['sc_library_analysis'] and rep['versions']['sharedRenderer'] == '3.84.0'
+    assert {m['id'] for m in bundle['methods']['measures']} == {'coupling', 'cocitation', 'overlap', 'influence', 'fields'}
+    assert all(m['plain'] and m['example'] and m['limits'] for m in bundle['methods']['measures'])
+    assert bundle['coreRun']['request'] and bundle['methods']['provenance']['corpus']['fingerprint_sha256'] == 'c' * 64
+    # A fresh analysis of the same bibliography, corpus and parameters gives the same results fingerprint.
+    ca._cache.clear()
+    again = intelligence(ri_env, pid).json()
+    assert ri.results_sha256(again) == rep['resultsSha256']
+    # A different parameter gives a different fingerprint.
+    assert ri.results_sha256(intelligence(ri_env, pid, min_shared=1).json()) != rep['resultsSha256']

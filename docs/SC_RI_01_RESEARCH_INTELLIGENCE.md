@@ -79,3 +79,74 @@ It can merge only after them, in the roadmap order:
 - **Local prototype:** `dev/sc-ri-01/serve.py` runs the real router on SQLite, using a local reference extraction
   served through the B4 contract and an optional local D-J community result. Corpus-derived data stays local and is
   never committed.
+
+## Phase 2: integration and usability (2026-12-04)
+
+### Navigation
+Every source and related publication opens its record (a dialog listing the Citation Studio source with its links, or
+the Library publication with its measures). From a record, a ranked source, a bridging source or a related publication,
+**Show in network** draws that item's neighbourhood with the authoritative shared renderer. **Show the whole network**
+returns to the full view. Selecting a network node opens its record. Focus returns to the control that opened a dialog.
+The renderer package is unchanged: the focused view is a subgraph passed to its public `render()` call.
+
+### Explanations
+`MEASURES` in `research_intelligence.py` defines bibliographic coupling, co-citation, reference overlap, influence and
+fields. Each entry has a formal definition, a plain-language explanation, a worked example and its limitations. Each
+view shows the relevant entry in a collapsible "What does this show?" section; **Methods and limits** lists them all.
+The same text is saved in the JSON export, so a saved analysis carries its own explanation.
+
+### Filters
+Related publications can be filtered by Library field, publication series, relationship strength (Salton ≥ 0.10, 0.20,
+0.30 or 0.50) and minimum shared sources, and ordered by Salton, Jaccard, IDF-weighted or shared count. The network can
+draw the filtered set (strongest 15, 30 or 60 first). Selecting a field in Interdisciplinary applies it as a filter.
+Literature can be filtered by text and by the field the source is cited in. Filters are presentation only: they never
+change the computed or saved results.
+
+### Reproducible exports
+The JSON export's `reproduce` block holds the parameters, the corpus fingerprint, the catalogue fingerprint, the
+bibliography hash, the package versions (`sc_library_analysis`, renderer version and commit, schema) and
+`resultsSha256`, a hash of the computed results. A fresh analysis of the same bibliography, corpus and parameters gives
+the same `resultsSha256`; a different parameter gives a different one (tested).
+
+### B5 decision: page size and the 1 MB response cap
+Measured on the real Library B4 route (disposable environment, 26,193 `cites` rows from all 2,177 pages):
+
+| limit | pages | largest page | share of 1,000,000-byte cap |
+|---|---|---|---|
+| 250 | 105 | 206 KB | 0.21 |
+| 500 | 53 | 396 KB | 0.40 |
+| 1000 | 27 | 780 KB | 0.78 |
+| 2000 | 14 | 1.52 MB | over |
+
+Largest single row: 1,407 bytes. Decision:
+- `PAGE_LIMIT` is now **500** (was 1000). At 1000 the largest page already used 78% of the cap, and rows grow with
+  provenance and titles. 500 leaves 2.5× headroom for one extra second on a full read.
+- **Adaptive halving.** If a page still breaks the cap, the same keyset position is requested again with half the rows,
+  down to 25. Keyset paging makes this exact: nothing is skipped or read twice. The smaller size is kept for the rest of
+  the read. A single row too large for the cap at 25 rows fails closed (502), as before.
+- The cap itself (1,000,000 bytes in the hardened public client) is unchanged.
+- Boundary tests drive the real HTTP path: exactly 1,000,000 bytes is accepted, 1,000,001 is halved, a 2.6 KB-per-row
+  corpus pages at 500 then 250, and an oversized single row fails closed.
+
+### Disposable Library integration environment
+`dev/sc-ri-01/library-env/env.sh up|status|down` makes a throwaway PostgreSQL clone of the local Library dev database.
+It populates `library_citations` with the Library's own B1–B3 producer (`populate.py`, which calls
+`ingest_publication_references` for each published page) and runs the real Library backend, so the prototype reads
+the actual B4 route over HTTP (`serve.py --library-citations http://localhost:18497`). The full local run: 2,177 pages,
+47,482 rows (26,193 cites and 21,289 recommends), 0 failures, 464 s. This matches the local extraction file's 26,193
+citations exactly. It binds only to localhost, refuses non-localhost databases, and `down` removes the container and
+its data.
+
+### Demonstration projects
+`serve.py` creates three projects, each built around one theme: a title, a research question, objectives and a reading
+list. The reading list is the works most cited by that theme's Library series, parsed by Citation Studio's reference
+parser and imported through Citation Studio. It also includes two of the theme's Library articles and one text-only note.
+- Resilience of coastal social-ecological systems: Resilience Thinking and Risk & Resilience series.
+- Sustainable development within planetary boundaries: Planetary Boundaries and Sustainable Development series.
+- Accountable AI for decision support: Artificial Intelligence Systems, Decision Science and Behavioral Economics series.
+
+### Viewport testing
+`dev/sc-ri-01/viewport_check.py` drives headless Chrome over the DevTools protocol at 1366, 820, 390 and 320 px. It
+opens every view, a source record and a focused network, and checks for page overflow, elements wider than the
+viewport, unnamed controls, unlabelled fields, tab semantics and dialog fit. Result: no problems at any width.
+Screenshots stay local.

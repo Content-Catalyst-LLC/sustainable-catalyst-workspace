@@ -1,19 +1,22 @@
 """SC-RI-01 local prototype: Research intelligence in the real Workspace project dashboard.
 
-    python dev/sc-ri-01/serve.py --entries <local extraction entries.jsonl> [--communities <D-J result.json>
-        --topics <topic-graph.json>] --library http://localhost:18487 --port 18491
+    python dev/sc-ri-01/serve.py --entries <local extraction entries.jsonl> \
+        [--library-citations http://localhost:18497]   # the real B4 API (dev/sc-ri-01/library-env) instead of the file
+        [--communities <D-J result.json> --topics <topic-graph.json>] --library http://localhost:18487 --port 18491
 
 Local development only. Same setup as the R4 prototype (dev/sc-discovery-01-r4/serve.py): the real Reporting Studio
 router on a throwaway SQLite database, one synthetic signed-in researcher, no Identity, no production data.
 
 * Library catalogue: the local Library backend's public manifest (R4), with local links mapped to the public URLs.
-* Public citation corpus: the Library's B4 contract (``sc-library-corpus-citations/1.0``) served in process from a
-  local reference-extraction file (the B1-B3 extractor's output). This adapter approximates the B1-B3 population for
-  the prototype; it is not the B4 code and nothing is written to any database. Corpus-derived data stays local.
+* Public citation corpus: with ``--library-citations``, the actual Library B4 route
+  (``GET /api/library/v1/citations``) of a disposable local Library backend whose ``library_citations`` were written by
+  the Library's own B1-B3 producer (see ``library-env/``). Without it, the same contract is served in process from the
+  local extraction file (an approximation). Corpus-derived data stays local.
 * Topic communities (optional): a local D-J result, shown as a labelled local evaluation (expert review pending).
   Without ``--communities`` the view shows the RT-6 deferral, as production would.
-* Synthetic projects: bibliographies drawn from works the local corpus cites, imported through Citation Studio
-  (a CSL-JSON reference file and Library records), plus a text-only note that cannot be compared.
+* Demonstration projects: three coherent projects (title, question, objectives and reading list on one theme). Each
+  reading list is the works most cited by the Library series on that theme, parsed by Citation Studio's own reference
+  parser and imported through Citation Studio (a CSL-JSON reference file and Library records), plus one text-only note.
 """
 from __future__ import annotations
 
@@ -35,6 +38,7 @@ sys.path.insert(0, str(ROOT))
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--entries', required=True)
+ap.add_argument('--library-citations')
 ap.add_argument('--communities')
 ap.add_argument('--topics')
 ap.add_argument('--library', default='http://localhost:18487')
@@ -110,8 +114,15 @@ def norm(url: str) -> str:
 
 BY_URL = {norm(p.url): p for p in CAT.publications.values()}
 
-# Public corpus (B4 contract) from the local extraction: one row per (citing publication, cited work).
-ROWS, CITED_TEXT, seen = [], {}, set()
+def ident_of(kind: str, value: str, record_id: str | None = None) -> str:
+    if record_id:
+        return 'record:' + record_id
+    return ('doi:' + value.lower()) if kind == 'doi' else ('url:' + norm(value)) if kind == 'url' else f'{kind}:{value}'
+
+
+# Reference texts (titles for the reading lists) from the local extraction, by identity.
+CITED_TEXT: dict[str, str] = {}
+FILE_ROWS, seen = [], set()
 for line in open(args.entries, encoding='utf-8'):
     e = json.loads(line)
     if e.get('kind') != 'citation' or e['post_id'] not in CAT.publications:
@@ -125,30 +136,42 @@ for line in open(args.entries, encoding='utf-8'):
                  'identifier_value': pub.url if pub else e['hrefs'][0]}
     else:
         continue
-    ident = cited['record_id'] or f"{cited['identifier_type']}:{cited['identifier_value']}"
-    if (citing, ident) in seen:
+    for key in {ident_of(cited['identifier_type'], cited['identifier_value'], cited['record_id']),
+                ident_of(cited['identifier_type'], cited['identifier_value'])}:
+        CITED_TEXT.setdefault(key, re.sub(r'\s+', ' ', e['text']).strip()[:400])
+    key = ident_of(cited['identifier_type'], cited['identifier_value'], cited['record_id'])
+    if (citing, key) in seen:
         continue
-    seen.add((citing, ident))
-    CITED_TEXT.setdefault(ident, e['text'][:300])
-    ROWS.append({'citation_id': len(ROWS) + 1, 'citation_key': f'{len(ROWS) + 1:064d}', 'relation_type': 'cites',
-                 'citing_record_id': citing, 'cited': {**cited, 'overlap_identity': None},
-                 'resolution_status': 'resolved' if cited['record_id'] else 'unresolved',
-                 'provenance': {'extraction_method': 'parser', 'source': 'local-extraction'}})
-FINGERPRINT = hashlib.sha256(json.dumps([[r['citing_record_id'], r['cited']] for r in ROWS], sort_keys=True).encode()).hexdigest()
+    seen.add((citing, key))
+    FILE_ROWS.append({'citation_id': len(FILE_ROWS) + 1, 'citation_key': f'{len(FILE_ROWS) + 1:064d}',
+                      'relation_type': 'cites', 'citing_record_id': citing, 'cited': {**cited, 'overlap_identity': None},
+                      'resolution_status': 'resolved' if cited['record_id'] else 'unresolved',
+                      'provenance': {'extraction_method': 'parser', 'source': 'local-extraction'}})
+FINGERPRINT = hashlib.sha256(json.dumps([[r['citing_record_id'], r['cited']] for r in FILE_ROWS], sort_keys=True).encode()).hexdigest()
 
 
 def corpus_page(params: dict) -> dict:
+    if args.library_citations:  # the actual Library B4 route (disposable local Library)
+        url = args.library_citations + ca.CORPUS_PATH + '?' + urllib.parse.urlencode(params)
+        raw = urllib.request.urlopen(url, timeout=30).read()
+        if len(raw) > 1_000_000:  # the same cap as the hardened public client
+            raise ValueError('Oversized response')
+        return json.loads(raw.decode().replace(args.local_site, args.public_site))
     after, limit = int(params['after']), int(params['limit'])
-    page = ROWS[after:after + limit]  # citation_id == position + 1
-    more = after + limit < len(ROWS)
-    return {'schema': ca.CORPUS_SCHEMA, 'corpus': {'citations': len(ROWS), 'fingerprint_sha256': FINGERPRINT},
+    page = FILE_ROWS[after:after + limit]  # citation_id == position + 1
+    more = after + limit < len(FILE_ROWS)
+    return {'schema': ca.CORPUS_SCHEMA, 'corpus': {'citations': len(FILE_ROWS), 'fingerprint_sha256': FINGERPRINT},
             'page': {'after': after, 'limit': limit, 'count': len(page), 'next_after': page[-1]['citation_id'] if more else None},
             'citing_records': {}, 'items': page}
 
 
 def fetch(path, params=None, *, loader=None):  # the Library HTTP boundary
     if path == ca.CORPUS_PATH:
-        return corpus_page(params)
+        try:
+            return corpus_page(params)
+        except ValueError as exc:  # same signal as the hardened client, so B5's adaptive paging applies
+            from fastapi import HTTPException
+            raise HTTPException(502, 'Library public API unavailable') from exc
     return library_json(path, params)
 
 
@@ -189,55 +212,87 @@ def revision(pid: str) -> int:
     return client.get(f'{BASE}/research-projects/api/projects/{pid}').json()['project']['revision']
 
 
-# Synthetic projects: each starts from the bibliography of one public publication (a realistic reading list), keeps
-# part of it, and adds works cited elsewhere in another field, so relationships and field crossings are visible.
-citers_of: dict[str, set] = defaultdict(set)
-refs_of: dict[str, list] = defaultdict(list)
-for r in ROWS:
-    ident = r['cited']['record_id'] or f"{r['cited']['identifier_type']}:{r['cited']['identifier_value']}"
-    citers_of[ident].add(r['citing_record_id'])
-    refs_of[r['citing_record_id']].append(r['cited'])
+# Demonstration projects: one theme each; the reading list is what the Library series on that theme cite most.
+ROWS = ca.fetch_public_corpus()['rows']
+DEMOS = [
+    {'title': 'Resilience of coastal social-ecological systems', 'area': 'climate-land-carbon', 'type': 'investigation',
+     'series': ['Resilience Thinking', 'Risk & Resilience'],
+     'question': 'How do resilience concepts (adaptability, transformability, panarchy) inform disaster-risk planning '
+                 'for coastal communities under climate change?',
+     'objectives': ['Trace how social-ecological resilience theory is used in climate adaptation guidance',
+                    'Compare ecological and engineering definitions of resilience in risk frameworks',
+                    'Identify where resilience thinking connects to sustainability and futures literature'],
+     'note': 'Coastal council workshop notes on adaptation pathways (unpublished; no identifier)'},
+    {'title': 'Sustainable development within planetary boundaries', 'area': 'sustainable-development', 'type': 'policy-analysis',
+     'series': ['Planetary Boundaries', 'Sustainable Development'],
+     'question': 'How can the Sustainable Development Goals be pursued within the planetary boundaries framework, and '
+                 'where do social and ecological targets conflict?',
+     'objectives': ['Map the evidence base on transgressed planetary boundaries',
+                    'Relate SDG progress reporting to Earth-system limits',
+                    'Identify literature that bridges development and Earth-system science'],
+     'note': 'Draft national SDG indicator mapping prepared by the project team (internal; no identifier)'},
+    {'title': 'Accountable AI for decision support', 'area': 'governance-law-institutions', 'type': 'paper',
+     'series': ['Artificial Intelligence Systems', 'Decision Science', 'Behavioral Economics'],
+     'question': 'How should AI decision-support systems account for human judgement biases and decision-analytic '
+                 'principles, and what risk-management practices apply?',
+     'objectives': ['Connect heuristics-and-biases research to the design of AI decision support',
+                    'Review decision-analysis foundations relevant to AI-assisted choices',
+                    'Relate AI risk-management frameworks to decision science'],
+     'note': 'Interview notes with procurement officers on AI tools (confidential; no identifier)'},
+]
+series_of = {p.record_id: p.series for p in CAT.publications.values()}
 
 
-def shared_score(rec: str) -> int:
-    return sum(1 for c in refs_of[rec] if len(citers_of[c['record_id'] or f"{c['identifier_type']}:{c['identifier_value']}"]) > 1)
+def reading_list(series: list[str], n: int = 14) -> tuple[list[dict], list[str]]:
+    group = {rid for rid, s in series_of.items() if s in series}
+    counts, cited = Counter(), {}
+    for r in ROWS:
+        if r['citing_record_id'] in group:
+            c = {'record_id': r['cited_record_id'], 'identifier_type': r['identifier_type'],
+                 'identifier_value': r['identifier_value']}
+            k = ident_of(c['identifier_type'], c['identifier_value'], c['record_id'])
+            counts[k] += 1
+            cited[k] = c
+    external, library = [], []
+    for k, _ in counts.most_common():
+        c = cited[k]
+        if c['record_id']:
+            if len(library) < 2:
+                library.append(c['record_id'])
+            continue
+        text = CITED_TEXT.get(k) or CITED_TEXT.get(ident_of(c['identifier_type'], c['identifier_value']))
+        if not text or len(external) >= n:
+            continue
+        f = parse_reference_text(text)['fields']
+        item = {'type': f.get('type') or 'article-journal', 'title': f.get('title') or text[:200],
+                'author': f.get('authors') or [], 'issued': f.get('year'), 'container-title': f.get('container') or None,
+                'publisher': f.get('publisher') or None, 'volume': f.get('volume') or None, 'issue': f.get('issue') or None,
+                'page': f.get('pages') or None}
+        item['DOI' if c['identifier_type'] == 'doi' else 'URL'] = c['identifier_value']
+        external.append({k2: v for k2, v in item.items() if v not in (None, '', [])})
+    if len(library) < 2:  # otherwise the theme's Library articles with the longest reference lists
+        own = Counter(r['cited_record_id'] for r in ROWS if r['cited_record_id'] in group)
+        refs = Counter(r['citing_record_id'] for r in ROWS if r['citing_record_id'] in group)
+        ranked = [rid for rid, _ in own.most_common()] + [rid for rid, _ in refs.most_common()]
+        library += [rid for rid in dict.fromkeys(ranked) if rid not in library][:2 - len(library)]
+    return external, library
 
 
-def by_field(field: str) -> list[str]:
-    recs = [p.record_id for p in CAT.publications.values() if p.field == field and len(refs_of[p.record_id]) >= 8]
-    return sorted(recs, key=lambda r: (-shared_score(r), r))
-
-
-def csl(cited: dict) -> dict | None:
-    ident = cited['record_id'] or f"{cited['identifier_type']}:{cited['identifier_value']}"
-    title = re.sub(r'\s+', ' ', CITED_TEXT.get(ident, '')).strip()[:240] or cited['identifier_value']
-    if cited['identifier_type'] == 'doi':
-        return {'type': 'article-journal', 'title': title, 'DOI': cited['identifier_value']}
-    return {'type': 'webpage', 'title': title, 'URL': cited['identifier_value']}
-
-
-fields = Counter(p.field for p in CAT.publications.values() if p.field)
-PLAN = []
-for main_field, other_field, title, question in (
-        (fields.most_common(2)[0][0], fields.most_common(2)[1][0], 'Systems evidence for a regional transition plan',
-         'Which evidence base supports a regional sustainability transition plan, and where does it cross disciplines?'),
-        (fields.most_common(3)[2][0], fields.most_common(3)[0][0], 'Measurement and indicators review',
-         'How are indicators and measurement methods used across the collected literature?')):
-    seed, extra = by_field(main_field)[0], by_field(other_field)[0]
-    picks = [c for c in refs_of[seed] if len(citers_of[c['record_id'] or f"{c['identifier_type']}:{c['identifier_value']}"]) > 1][:10]
-    picks += [c for c in refs_of[extra] if len(citers_of[c['record_id'] or f"{c['identifier_type']}:{c['identifier_value']}"]) > 1][:4]
-    PLAN.append((title, question, picks))
+from app.citation_studio import parse_reference_text  # noqa: E402
 
 ids = []
-for n, (title, question, picks) in enumerate(PLAN, 1):
+for n, demo in enumerate(DEMOS, 1):
     pid = post('/research-projects/api/projects', {
-        'creationKey': f'00000000-0000-4000-8000-00000000010{n}', 'title': title, 'area': {'slug': 'sustainable-development'},
-        'researchQuestion': question, 'description': 'Synthetic project for the SC-RI-01 local prototype.',
-        'projectType': 'investigation'})['project']['projectId']
+        'creationKey': f'00000000-0000-4000-8000-00000000020{n}', 'title': demo['title'], 'area': {'slug': demo['area']},
+        'researchQuestion': demo['question'], 'projectType': demo['type'],
+        'description': 'Demonstration project for SC-RI-01 (local prototype). Reading list: the works most cited by the '
+                       'Library series ' + ', '.join(demo['series']) + '.'})['project']['projectId']
+    post(f'/research-projects/api/projects/{pid}/overview', {
+        'expectedProjectRevision': revision(pid), 'researchQuestion': demo['question'], 'objectives': demo['objectives'],
+        'status': 'active', 'milestones': []})
     ids.append(pid)
-    library = [c['record_id'] for c in picks if c['record_id']]
-    external = [x for x in (csl(c) for c in picks if not c['record_id']) if x]
-    external.append({'type': 'report', 'title': 'Unpublished stakeholder workshop notes (no identifier)'})
+    external, library = reading_list(demo['series'])
+    external.append({'type': 'report', 'title': demo['note']})
     raw = json.dumps(external, ensure_ascii=False).encode()
     doc = post(f'/research-projects/api/projects/{pid}/documents', {
         'filename': 'reading-list.json', 'role': 'reference', 'contentBase64': base64.b64encode(raw).decode()})
@@ -248,7 +303,7 @@ for n, (title, question, picks) in enumerate(PLAN, 1):
 
 print(json.dumps({'workspace': f'{ORIGIN}{BASE}/research-projects',
                   'projects': [f'{ORIGIN}{BASE}/research-projects/{p}#intelligence' for p in ids],
-                  'corpus': {'citations': len(ROWS), 'fingerprint': FINGERPRINT[:16]},
+                  'corpus': {'source': args.library_citations or 'local extraction file', 'citations': len(ROWS)},
                   'communities': bool(args.communities), 'data': str(work)}, indent=1), flush=True)
 
 import uvicorn  # noqa: E402
