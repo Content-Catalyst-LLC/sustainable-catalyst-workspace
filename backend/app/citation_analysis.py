@@ -35,8 +35,9 @@ SCHEMA = "sc-workspace-citation-analysis/1.0"
 CORPUS_SCHEMA = "sc-library-corpus-citations/1.0"
 CORPUS_PATH = "/api/library/v1/citations"
 PROJECT = "sc-workspace:project-bibliography"  # never the project id
-PAGE_LIMIT = 1000   # ~0.8 MB per page, under the public client's 1 MB cap
-MAX_PAGES = 200
+PAGE_LIMIT = 500    # SC-RI-01 decision: largest measured 500-row page is about half the client's 1 MB cap
+MIN_PAGE_LIMIT = 25  # adaptive floor: a page this small that still exceeds the cap is a Library defect, not paging
+MAX_PAGES = 400
 CACHE_SECONDS = 3600  # matches the Library's Cache-Control
 _cache: dict[str, Any] = {}
 _lock = threading.Lock()
@@ -48,15 +49,14 @@ def enabled() -> bool:
 
 def fetch_public_corpus(*, loader: Callable | None = None, relation: str = "cites", now: Callable = time.time) -> dict:
     """All public corpus citation rows, paged, with a consistent corpus fingerprint. Cached in process for an hour."""
-    from .library_discovery_v3841 import _fetch
     with _lock:
         hit = _cache.get(relation)
         if hit and now() - hit["fetched_at"] < CACHE_SECONDS:
             return hit
     for _attempt in range(2):  # restart once if the corpus changes while paging
-        rows, after, fingerprint, pages = [], 0, None, 0
+        rows, after, fingerprint, pages, limit = [], 0, None, 0, PAGE_LIMIT
         while True:
-            page = _fetch(CORPUS_PATH, {"relation": relation, "after": after, "limit": PAGE_LIMIT}, loader=loader)
+            page, limit = _page(after, relation, loader, limit)
             if page.get("schema") != CORPUS_SCHEMA:
                 raise HTTPException(502, detail="Unexpected Library corpus citation contract")
             fp = page["corpus"]["fingerprint_sha256"]
@@ -83,6 +83,25 @@ def fetch_public_corpus(*, loader: Callable | None = None, relation: str = "cite
                 raise HTTPException(502, detail="Library corpus larger than the configured read limit")
             after = nxt
     raise HTTPException(503, detail="Library corpus changed during the read; retry")
+
+
+def _oversized(exc: HTTPException) -> bool:
+    cause = exc.__cause__
+    return isinstance(cause, ValueError) and str(cause) == "Oversized response"
+
+
+def _page(after: int, relation: str, loader: Callable | None, limit: int) -> tuple[dict, int]:
+    """One keyset page and the page size that worked. If a page breaks the public client's 1 MB cap, retry the same
+    position with half the rows (keyset paging makes a smaller page from the same ``after`` exact, so nothing is
+    skipped or read twice); the smaller size is kept for the rest of the read."""
+    from .library_discovery_v3841 import _fetch
+    while True:
+        try:
+            return _fetch(CORPUS_PATH, {"relation": relation, "after": after, "limit": limit}, loader=loader), limit
+        except HTTPException as exc:
+            if not _oversized(exc) or limit <= MIN_PAGE_LIMIT:
+                raise
+            limit = max(MIN_PAGE_LIMIT, limit // 2)
 
 
 def project_rows(collection: dict) -> tuple[list[dict], dict]:

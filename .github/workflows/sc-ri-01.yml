@@ -1,0 +1,38 @@
+name: SC-RI-01 research intelligence
+on:
+  pull_request:
+    paths:
+      - backend/app/research_intelligence.py
+      - backend/app/static/research-intelligence/**
+      - backend/app/static/sc-shared-research-graph/**
+      - backend/app/research_projects.py
+      - backend/app/project_discovery.py
+      - backend/app/citation_analysis.py
+      - backend/app/shared_research_graph_contract.py
+      - backend/tests/test_sc_ri01_research_intelligence.py
+      - packages/sc-shared-research-graph/**
+      - .github/workflows/sc-ri-01.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  research-intelligence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install Workspace requirements
+        run: python -m pip install --disable-pip-version-check -r backend/requirements.txt pytest jsonschema
+      - name: Vendored shared renderer matches its lock (SC-019)
+        run: python packages/sc-shared-research-graph/tools/vendor_runtime.py verify backend/app/static/sc-shared-research-graph
+      - name: Panel script parses
+        run: node --check backend/app/static/research-intelligence/panel.js
+      - name: Research intelligence (synthetic projects; public corpus read only)
+        working-directory: backend
+        run: python -m pytest -q -p no:cacheprovider -rA tests/test_sc_ri01_research_intelligence.py tests/test_sc_discovery01_r4_project_discovery.py tests/test_sc_discovery_b5_citation_analysis.py

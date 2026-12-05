@@ -1,0 +1,329 @@
+{
+ "_fixture": "Synthetic data from sc-library-analysis 2.3.0 community_graph (Library #38); t:a2 stability lowered to 0.3 to exercise uncertainty. No corpus or user data.",
+ "analysis": {
+  "algorithm": "networkx.community.leiden_communities",
+  "contract": "sc-library-topic-communities/1.0",
+  "inputFingerprintSha256": "c06c0f467d777a527b8d7e2ff60c040d691f7a9b484b14b3c11d6b94b32ab963",
+  "method": "leiden",
+  "parameters": {
+   "bases": [
+    "publication-topic-cooccurrence",
+    "source-span-cooccurrence"
+   ],
+   "evidence_per_pair": "max over bases",
+   "min_cooccurrence": 1,
+   "resolution": 1.0,
+   "weight": "cooccurrence-count"
+  },
+  "seed": 3
+ },
+ "communities": [
+  {
+   "id": "community:1",
+   "label": "soil carbon \u00b7 field trials \u00b7 mineral weathering",
+   "membershipStability": 1.0,
+   "publications": 6,
+   "topics": 3,
+   "uncertain": false
+  },
+  {
+   "id": "community:2",
+   "label": "MRV design \u00b7 carbon accounting \u00b7 inventory guidance",
+   "membershipStability": 1.0,
+   "publications": 6,
+   "topics": 3,
+   "uncertain": false
+  }
+ ],
+ "contractRevision": "1.1",
+ "edges": [
+  {
+   "explicit": false,
+   "relation": "representative-of",
+   "source": "t:a1",
+   "target": "community:1"
+  },
+  {
+   "explicit": false,
+   "relation": "representative-of",
+   "source": "t:a3",
+   "target": "community:1"
+  },
+  {
+   "explicit": false,
+   "relation": "representative-of",
+   "source": "t:a2",
+   "target": "community:1"
+  },
+  {
+   "directed": false,
+   "evidenceStrength": "strong",
+   "explicit": false,
+   "relation": "co-occurs-with",
+   "source": "t:a1",
+   "target": "t:a2",
+   "uncertain": true,
+   "weight": 5,
+   "weightBasis": "topic co-occurrence count (max over publication and source-span bases)"
+  },
+  {
+   "directed": false,
+   "evidenceStrength": "strong",
+   "explicit": false,
+   "relation": "co-occurs-with",
+   "source": "t:a1",
+   "target": "t:a3",
+   "uncertain": false,
+   "weight": 5,
+   "weightBasis": "topic co-occurrence count (max over publication and source-span bases)"
+  },
+  {
+   "directed": false,
+   "evidenceStrength": "strong",
+   "explicit": false,
+   "relation": "co-occurs-with",
+   "source": "t:a2",
+   "target": "t:a3",
+   "uncertain": true,
+   "weight": 5,
+   "weightBasis": "topic co-occurrence count (max over publication and source-span bases)"
+  },
+  {
+   "directed": false,
+   "evidenceStrength": "moderate",
+   "explicit": false,
+   "relation": "adjacent-community",
+   "source": "community:1",
+   "target": "community:2",
+   "weight": 4,
+   "weightBasis": "topic co-occurrence count (max over publication and source-span bases)"
+  },
+  {
+   "explicit": false,
+   "relation": "primary-member-of",
+   "share": 1.0,
+   "source": "publication:a0",
+   "target": "community:1"
+  },
+  {
+   "explicit": false,
+   "relation": "primary-member-of",
+   "share": 1.0,
+   "source": "publication:a1",
+   "target": "community:1"
+  },
+  {
+   "explicit": false,
+   "relation": "primary-member-of",
+   "share": 1.0,
+   "source": "publication:a2",
+   "target": "community:1"
+  },
+  {
+   "explicit": false,
+   "relation": "primary-member-of",
+   "share": 1.0,
+   "source": "publication:a3",
+   "target": "community:1"
+  },
+  {
+   "explicit": false,
+   "relation": "primary-member-of",
+   "share": 0.75,
+   "source": "publication:mostly-a",
+   "target": "community:1"
+  },
+  {
+   "explicit": false,
+   "relation": "primary-member-of",
+   "share": 0.5,
+   "source": "publication:bridge",
+   "target": "community:1"
+  }
+ ],
+ "graphFingerprint": "c06c0f467d777a527b8d7e2ff60c040d691f7a9b484b14b3c11d6b94b32ab963",
+ "graphId": "workspace:topic-community:community:1",
+ "guardrails": {
+  "automatic_promotion_allowed": false,
+  "community_is_established_research_area": false,
+  "descriptive_and_exploratory": true,
+  "inferred_relationship_not_documented_evidence": true,
+  "promotedToKnowledgeGraph": false,
+  "promoted_to_knowledge_graph": false
+ },
+ "lens": "knowledge",
+ "limitations": [
+  "Topics are editorial tags and, where present, reviewed concepts; untagged publications cannot be placed.",
+  "Communities are inferred from topic co-occurrence; they are not documented scientific evidence.",
+  "A community is an exploratory grouping, not an established research area or affiliation.",
+  "Publications often span communities; the primary community is a convenience, not a classification.",
+  "Membership can change between runs; stability scores show how much."
+ ],
+ "nodes": [
+  {
+   "community": "community:1",
+   "id": "community:1",
+   "kind": "community",
+   "label": "soil carbon \u00b7 field trials \u00b7 mineral weathering",
+   "membershipStability": 1.0,
+   "publications": 6,
+   "summary": "3 topics, 6 publications with topics here; mean topic stability 1.0. Inferred grouping, not an established research area.",
+   "topics": 3,
+   "uncertain": false
+  },
+  {
+   "community": "community:1",
+   "id": "t:a1",
+   "kind": "topic",
+   "label": "soil carbon",
+   "membershipStability": 1.0,
+   "publications": 6,
+   "summary": "6 publications; co-occurrence inside its community 10; membership stability 1.0.",
+   "uncertain": false
+  },
+  {
+   "community": "community:1",
+   "id": "t:a3",
+   "kind": "topic",
+   "label": "field trials",
+   "membershipStability": 1.0,
+   "publications": 5,
+   "summary": "5 publications; co-occurrence inside its community 10; membership stability 1.0.",
+   "uncertain": false
+  },
+  {
+   "community": "community:1",
+   "id": "t:a2",
+   "kind": "topic",
+   "label": "mineral weathering",
+   "membershipStability": 0.3,
+   "publications": 5,
+   "summary": "5 publications; co-occurrence inside its community 10; membership stability 0.3 (uncertain).",
+   "uncertain": true
+  },
+  {
+   "community": "community:2",
+   "id": "community:2",
+   "kind": "community",
+   "label": "MRV design \u00b7 carbon accounting \u00b7 inventory guidance",
+   "membershipStability": 1.0,
+   "summary": "Neighbouring community; co-occurrence evidence with the focus community 4.",
+   "uncertain": false
+  },
+  {
+   "community": "community:1",
+   "field": "synthetic",
+   "id": "publication:a0",
+   "kind": "publication",
+   "label": "Synthetic publication a0",
+   "membershipStability": 1.0,
+   "primaryShare": 1.0,
+   "recordId": "a0",
+   "secondaryCommunities": [],
+   "series": "fixture",
+   "summary": "Primary community share 1.0; 0 secondary communities; stability of its topics there 1.0.",
+   "uncertain": false
+  },
+  {
+   "community": "community:1",
+   "field": "synthetic",
+   "id": "publication:a1",
+   "kind": "publication",
+   "label": "Synthetic publication a1",
+   "membershipStability": 1.0,
+   "primaryShare": 1.0,
+   "recordId": "a1",
+   "secondaryCommunities": [],
+   "series": "fixture",
+   "summary": "Primary community share 1.0; 0 secondary communities; stability of its topics there 1.0.",
+   "uncertain": false
+  },
+  {
+   "community": "community:1",
+   "field": "synthetic",
+   "id": "publication:a2",
+   "kind": "publication",
+   "label": "Synthetic publication a2",
+   "membershipStability": 1.0,
+   "primaryShare": 1.0,
+   "recordId": "a2",
+   "secondaryCommunities": [],
+   "series": "fixture",
+   "summary": "Primary community share 1.0; 0 secondary communities; stability of its topics there 1.0.",
+   "uncertain": false
+  },
+  {
+   "community": "community:1",
+   "field": "synthetic",
+   "id": "publication:a3",
+   "kind": "publication",
+   "label": "Synthetic publication a3",
+   "membershipStability": 1.0,
+   "primaryShare": 1.0,
+   "recordId": "a3",
+   "secondaryCommunities": [],
+   "series": "fixture",
+   "summary": "Primary community share 1.0; 0 secondary communities; stability of its topics there 1.0.",
+   "uncertain": false
+  },
+  {
+   "community": "community:1",
+   "field": "synthetic",
+   "id": "publication:mostly-a",
+   "kind": "publication",
+   "label": "Synthetic publication mostly-a",
+   "membershipStability": 1.0,
+   "primaryShare": 0.75,
+   "recordId": "mostly-a",
+   "secondaryCommunities": [
+    {
+     "community": "community:2",
+     "share": 0.25
+    }
+   ],
+   "series": "fixture",
+   "summary": "Primary community share 0.75; 1 secondary community; stability of its topics there 1.0.",
+   "uncertain": false
+  },
+  {
+   "community": "community:1",
+   "field": "synthetic",
+   "id": "publication:bridge",
+   "kind": "publication",
+   "label": "Synthetic publication bridge",
+   "membershipStability": 1.0,
+   "primaryShare": 0.5,
+   "recordId": "bridge",
+   "secondaryCommunities": [
+    {
+     "community": "community:2",
+     "share": 0.5
+    }
+   ],
+   "series": "fixture",
+   "summary": "Primary community share 0.5; 1 secondary community; stability of its topics there 1.0.",
+   "uncertain": false
+  }
+ ],
+ "ownership": "public-corpus-analysis",
+ "project": {
+  "id": "workspace:topic-community:community:1",
+  "title": "Synthetic topic community (fixture)"
+ },
+ "schema": "sc-shared-research-graph/1.0",
+ "semantics": {
+  "community": "leiden community from sc-library-topic-communities/1.0; an exploratory grouping, not an established research area",
+  "edgeWeight": "topic co-occurrence count (max over publication and source-span bases)",
+  "evidenceStrength": {
+   "moderate": "between 2 and the strong cut",
+   "single-publication": "evidence count 1",
+   "strong": "at least max(3, 75th percentile of the community's internal weights)"
+  },
+  "explicit": "false for every relationship: all are inferred from co-occurrence, none is documented evidence",
+  "membershipStability": "mean Jaccard overlap between the topic's community in the primary run and in each repeat run with consecutive seeds; 1 means always the same community",
+  "secondaryMinShare": 0.25,
+  "uncertainBelow": 0.5
+ },
+ "sourceProduct": "workspace",
+ "visibility": "review-local"
+}

@@ -835,11 +835,11 @@ DASH_HTML = """<main class="app"><nav class="crumbs"><a href="/v1/private-resear
 <div class="row" style="margin-top:16px"><button type="submit">Save</button><button type="button" class="secondary" id="ov-cancel">Cancel</button></div></form></dialog>"""
 
 
-def _app_page(title: str, body: str, script: str) -> HTMLResponse:
+def _app_page(title: str, body: str, script: str, style: str | None = None) -> HTMLResponse:
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
     html = (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
             f'content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">'
-            f'<title>{escape(title)}</title><style>{APP_STYLE}</style></head><body>{body}<script>{script}</script></body></html>')
+            f'<title>{escape(title)}</title><style>{style or APP_STYLE}</style></head><body>{body}<script>{script}</script></body></html>')
     return HTMLResponse(html, headers={**HEADERS, 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': (
         f"default-src 'none'; script-src 'sha256-{digest}'; style-src 'unsafe-inline'; connect-src 'self'; "
         "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")})
@@ -856,4 +856,6 @@ def project_page(project_id: str, request: Request):
     owner = page_subject(request, _subject)
     with session_scope() as db:
         _project(db, owner, project_id)
-    return _app_page('Research project', DASH_HTML, DASH_JS)
+    from .project_discovery import page as discovery_page  # SC-DISCOVERY-01 R4; unchanged while its flag is off
+    from .research_intelligence import page as intelligence_page  # SC-RI-01; unchanged while its flag is off
+    return _app_page('Research project', *intelligence_page(*discovery_page(DASH_HTML, DASH_JS, APP_STYLE)))

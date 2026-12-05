@@ -1,0 +1,66 @@
+<section class="panel" id="intelligence" hidden aria-labelledby="ri-heading">
+<div class="card ri-head"><h3 id="ri-heading" tabindex="-1">Research intelligence</h3>
+<p class="hint">How this project's collected literature relates to itself and to public Library publications. Computed in Workspace on request from the Library's public citation corpus; this project's sources, question and context are never sent to the Library. Nothing is stored unless you save it.</p>
+<form id="ri-form" class="row ri-controls"><label for="ri-min" class="ri-inline">Minimum shared sources</label>
+<select id="ri-min" aria-describedby="ri-min-hint"><option value="1">1 (broadest)</option><option value="2" selected>2 (default)</option><option value="3">3 (strictest)</option></select>
+<button type="submit" id="ri-run">Analyse collected literature</button></form>
+<p class="hint" id="ri-min-hint">A publication is related when it shares at least this many sources with the project. <button type="button" class="ri-link" id="ri-howto">How to read these results</button></p>
+<p id="ri-state" class="muted" role="status" aria-live="polite">Not analysed yet.</p>
+<dl class="ri-stats" id="ri-stats" hidden></dl></div>
+<div id="ri-body" hidden>
+<div class="ri-tabs" role="tablist" aria-label="Research intelligence views">
+<button type="button" role="tab" id="ri-t-literature" aria-controls="ri-literature" aria-selected="true">Literature</button>
+<button type="button" role="tab" id="ri-t-influence" aria-controls="ri-influence" aria-selected="false" tabindex="-1">Shared and influential</button>
+<button type="button" role="tab" id="ri-t-relations" aria-controls="ri-relations" aria-selected="false" tabindex="-1">Relationships</button>
+<button type="button" role="tab" id="ri-t-fields" aria-controls="ri-fields" aria-selected="false" tabindex="-1">Interdisciplinary</button>
+<button type="button" role="tab" id="ri-t-network" aria-controls="ri-network" aria-selected="false" tabindex="-1">Network</button>
+<button type="button" role="tab" id="ri-t-methods" aria-controls="ri-methods" aria-selected="false" tabindex="-1">Methods and limits</button>
+<button type="button" role="tab" id="ri-t-export" aria-controls="ri-export" aria-selected="false" tabindex="-1">Save and export</button></div>
+<div class="card ri-view" role="tabpanel" id="ri-literature" aria-labelledby="ri-t-literature" tabindex="0">
+<details class="ri-explain" data-measure="overlap"></details>
+<div class="ri-filters"><div><label for="ri-q">Filter sources</label><input id="ri-q" type="search" placeholder="Title, author or key"></div>
+<div><label for="ri-lit-field">Cited in field</label><select id="ri-lit-field"><option value="">Any field</option></select></div>
+<label class="ri-check"><input type="checkbox" id="ri-only-linked"> Only sources with relationships</label></div>
+<p class="ri-meta" id="ri-lit-count" aria-live="polite"></p>
+<div class="ri-scroll"><table class="ri-table"><caption class="ri-sr">Project sources and their relationships</caption>
+<thead><tr><th scope="col">Source</th><th scope="col">Identifier</th><th scope="col" class="num">Public citers</th><th scope="col" class="num">Co-cited with</th><th scope="col" class="num">Related publications</th><th scope="col">Cited in fields</th></tr></thead>
+<tbody id="ri-sources"></tbody></table></div></div>
+<div class="card ri-view" role="tabpanel" id="ri-influence" aria-labelledby="ri-t-influence" tabindex="0" hidden>
+<details class="ri-explain" data-measure="influence"></details>
+<ol class="ri-rank" id="ri-rank"></ol></div>
+<div class="card ri-view" role="tabpanel" id="ri-relations" aria-labelledby="ri-t-relations" tabindex="0" hidden>
+<h4>Public publications that share sources with this project</h4>
+<details class="ri-explain" data-measure="coupling"></details>
+<fieldset class="ri-filters" id="ri-rel-filters"><legend class="ri-sr">Filter related publications</legend>
+<div><label for="ri-f-field">Field</label><select id="ri-f-field"><option value="">All fields</option></select></div>
+<div><label for="ri-f-series">Series</label><select id="ri-f-series"><option value="">All series</option></select></div>
+<div><label for="ri-f-strength">Relationship strength</label><select id="ri-f-strength"><option value="0">Any</option><option value="0.1">Salton ≥ 0.10</option><option value="0.2">Salton ≥ 0.20</option><option value="0.3">Salton ≥ 0.30 (strong)</option><option value="0.5">Salton ≥ 0.50 (very strong)</option></select></div>
+<div><label for="ri-f-shared">Shared sources at least</label><input id="ri-f-shared" type="number" min="1" max="50" value="1" inputmode="numeric"></div>
+<div><label for="ri-f-sort">Order by</label><select id="ri-f-sort"><option value="salton">Salton</option><option value="jaccard">Jaccard</option><option value="idf">IDF-weighted</option><option value="shared">Shared sources</option></select></div>
+<div class="ri-filter-reset"><button type="button" class="secondary" id="ri-f-reset">Clear filters</button></div></fieldset>
+<p class="ri-meta" id="ri-rel-count" aria-live="polite"></p>
+<ul class="items ri-list" id="ri-related"></ul>
+<h4>Project sources cited together</h4>
+<details class="ri-explain" data-measure="cocitation"></details>
+<ul class="items ri-list" id="ri-cocited"></ul></div>
+<div class="card ri-view" role="tabpanel" id="ri-fields" aria-labelledby="ri-t-fields" tabindex="0" hidden>
+<details class="ri-explain" data-measure="fields"></details>
+<h4>Fields</h4><p class="hint">Library fields of the related publications and of this project's own Library sources. Select a field to filter the related publications.</p>
+<div id="ri-field-bars" class="ri-bars"></div>
+<h4>Bridging sources</h4><p class="hint">Project sources cited by public publications in two or more fields.</p><ul class="items ri-list" id="ri-bridges"></ul>
+<h4>Cross-field co-citation</h4><p class="hint">Pairs of project sources cited together by publications from different fields.</p><ul class="items ri-list" id="ri-crosspairs"></ul>
+<h4>Topic communities</h4><div id="ri-communities"></div></div>
+<div class="card ri-view" role="tabpanel" id="ri-network" aria-labelledby="ri-t-network" tabindex="0" hidden>
+<p class="hint">Solid lines are documented citations; dashed lines are analytical relationships (coupling, co-citation). Select a node to open its record.</p>
+<div class="ri-filters"><label class="ri-check"><input type="checkbox" id="ri-g-filtered" checked> Apply the relationship filters</label>
+<div><label for="ri-g-max">Related publications drawn</label><select id="ri-g-max"><option>15</option><option selected>30</option><option>60</option></select></div></div>
+<div class="ri-focus" id="ri-focus" hidden><span id="ri-focus-text"></span> <button type="button" class="secondary" id="ri-focus-clear">Show the whole network</button></div>
+<div id="ri-graph" class="ri-graph"></div><p class="hint" id="ri-graph-note" aria-live="polite"></p></div>
+<div class="card ri-view" role="tabpanel" id="ri-methods" aria-labelledby="ri-t-methods" tabindex="0" hidden><div id="ri-method-body"></div></div>
+<div class="card ri-view" role="tabpanel" id="ri-export" aria-labelledby="ri-t-export" tabindex="0" hidden>
+<p>Save this analysis to the project as two files: a JSON file with every result, the parameters, versions, corpus and catalogue fingerprints, a results fingerprint and the Core run record (enough to reproduce and check it), and a CSV of related publications for notebooks and spreadsheets. They appear under Documents and as datasets in Analysis. Filters on this page do not change what is saved.</p>
+<div class="row"><button type="button" id="ri-save">Save analysis to project</button></div><ul class="items" id="ri-saved"></ul></div>
+</div>
+<dialog id="ri-source" aria-labelledby="ri-source-title"><h3 id="ri-source-title"></h3><div id="ri-source-body"></div>
+<div class="row" style="margin-top:12px"><button type="button" class="secondary" id="ri-source-close">Close</button></div></dialog>
+</section>
