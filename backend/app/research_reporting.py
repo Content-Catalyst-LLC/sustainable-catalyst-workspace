@@ -342,3 +342,5 @@ from .research_projects import router as research_projects_router
 router.include_router(research_projects_router)
 from .project_discovery import router as project_discovery_router  # SC-DISCOVERY-01 R4 (404 while its flag is off)
 router.include_router(project_discovery_router)
+from .research_intelligence import router as research_intelligence_router  # SC-RI-01 (404 while its flag is off)
+router.include_router(research_intelligence_router)

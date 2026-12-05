@@ -857,4 +857,5 @@ def project_page(project_id: str, request: Request):
     with session_scope() as db:
         _project(db, owner, project_id)
     from .project_discovery import page as discovery_page  # SC-DISCOVERY-01 R4; unchanged while its flag is off
-    return _app_page('Research project', *discovery_page(DASH_HTML, DASH_JS, APP_STYLE))
+    from .research_intelligence import page as intelligence_page  # SC-RI-01; unchanged while its flag is off
+    return _app_page('Research project', *intelligence_page(*discovery_page(DASH_HTML, DASH_JS, APP_STYLE)))
