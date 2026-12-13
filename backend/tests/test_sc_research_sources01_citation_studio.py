@@ -15,15 +15,20 @@ CHECKED = '2026-12-13T10:00:00+00:00'
 
 
 def src(record_class, identifiers, **over):
-    base = {'schema': 'sc.core.research-source-record.v1', 'record_id': 'rsr:' + 'a' * 40, 'record_class': record_class,
+    """A complete record as Core/Library emit it (A04: partial records are refused at import)."""
+    base = {'schema': 'sc.core.research-source-record.v1', 'record_id': '', 'record_class': record_class,
             'provider_id': 'provider:openlibrary', 'title': 'Fantastic Mr Fox', 'identifiers': identifiers,
             'contributors': [{'role': 'author', 'literal': 'Roald Dahl'}], 'issued': '1988',
             'metadata': {'publisher': 'Puffin', 'place': 'London', 'edition': '2nd', 'record_url': 'https://openlibrary.org/books/OL7353617M'},
             'access': {'state': 'full-text-borrowable', 'url': 'https://archive.org/details/fantasticmrfox00dahl', 'checked_at': CHECKED,
                        'basis': 'Open Library ebook_access=borrowable'},
             'provenance': {'provider_id': 'provider:openlibrary', 'executor': 'library-backend', 'executor_version': 't',
-                           'endpoint': 'https://openlibrary.org/books/OL7353617M.json', 'retrieved_at': CHECKED, 'response_sha256': 'b' * 64}}
+                           'endpoint': 'https://openlibrary.org/books/OL7353617M.json', 'retrieved_at': CHECKED, 'response_sha256': 'b' * 64},
+            'rights': {'license_label': 'x', 'attribution': 'y', 'redistribution': 'metadata-only', 'terms_reference': 'ref'}}
     base.update(over)
+    base['provenance'] = {**base['provenance'], 'provider_id': base['provider_id']}
+    from app.research_source_contract import make_record_id
+    base['record_id'] = make_record_id(base['provider_id'], base['record_class'], base['identifiers'])
     return base
 
 
@@ -38,17 +43,19 @@ CASE = src('judicial-opinion', {'courtlistener_cluster': '2812209', 'reporter_ci
 FILING = src('court-filing', {'courtlistener_recap_document': '111', 'pacer_doc_id': '04501234567', 'courtlistener_docket': '68571705'},
              provider_id='provider:courtlistener-recap', title='Complaint', contributors=[], issued='2023-05-01',
              metadata={'court': 'District Court, D. Columbia', 'court_id': 'dcd', 'docket_number': '1:23-cv-01234', 'entry_number': '1',
-                       'case_name': 'Example Corp. v. Agency'},
+                       'case_name': 'Example Corp. v. Agency', 'court_citation_string': 'D.D.C.'},
              access={'state': 'filing-available-free', 'url': 'https://storage.courtlistener.com/recap/x.pdf', 'checked_at': CHECKED, 'basis': 'RECAP'})
 FILING2 = src('court-filing', {'courtlistener_recap_document': '112', 'courtlistener_docket': '68571705'},
               provider_id='provider:courtlistener-recap', title='Exhibit', contributors=[], issued='2023-05-01',
               metadata={'court': 'District Court, D. Columbia', 'court_id': 'dcd', 'docket_number': '1:23-cv-01234', 'entry_number': '2',
                         'case_name': 'Example Corp. v. Agency'},
               access={'state': 'filing-not-in-archive', 'checked_at': CHECKED, 'basis': 'not in RECAP'})
-LAW = src('legislation', {'govinfo_package': 'PLAW-117publ169', 'public_law': 'Pub. L. No. 117-169'}, provider_id='provider:govinfo',
+LAW = src('legislation', {'govinfo_package': 'PLAW-117publ169', 'public_law': '117-169'}, provider_id='provider:govinfo',
           title='Inflation Reduction Act of 2022', contributors=[{'role': 'issuing-body', 'literal': 'Congress'}], issued='2022-08-16',
-          metadata={'issuing_body': 'Congress', 'record_url': 'https://www.govinfo.gov/app/details/PLAW-117publ169'},
-          access={'state': 'full-text-public', 'url': 'https://www.govinfo.gov/app/details/PLAW-117publ169', 'checked_at': CHECKED, 'basis': 'GovInfo'})
+          metadata={'issuing_body': 'Congress', 'record_url': 'https://www.govinfo.gov/app/details/PLAW-117publ169',
+                    'legal_kind': 'public-law', 'legal_citation': 'Pub. L. No. 117-169', 'citation_status': 'complete'},
+          access={'state': 'metadata-only', 'url': None, 'checked_at': CHECKED, 'basis': 'GovInfo search hit: details page only'})
+AUTHOR_REVIEW = ' [Incomplete reference: author names need review]'
 
 
 def item(record, **kw):
@@ -88,9 +95,9 @@ def test_book_edition_import_and_styles():
     assert x['provenance']['authorStatus'] == 'provider-display-names-review-required'  # 'Roald Dahl' is not split by guesswork
     assert x['url'] == 'https://openlibrary.org/books/OL7353617M'  # the catalogue record, not a loan page
     assert cite.reference(x, 'harvard') == ('Roald Dahl (1988) *Fantastic Mr Fox*. 2nd edn. London: Puffin. '
-                                            'Available at: https://openlibrary.org/books/OL7353617M (Accessed: 13 December 2026).')
-    assert cite.reference(x, 'apa') == 'Roald Dahl (1988). *Fantastic Mr Fox* (2nd ed.). Puffin. https://openlibrary.org/books/OL7353617M'
-    assert cite.reference(x, 'bluebook') == 'Roald Dahl, *Fantastic Mr Fox* (2nd ed. 1988).'
+                                            'Available at: https://openlibrary.org/books/OL7353617M (Accessed: 13 December 2026).' + AUTHOR_REVIEW)
+    assert cite.reference(x, 'apa') == 'Roald Dahl (1988). *Fantastic Mr Fox* (2nd ed.). Puffin. https://openlibrary.org/books/OL7353617M' + AUTHOR_REVIEW
+    assert cite.reference(x, 'bluebook') == 'Roald Dahl, *Fantastic Mr Fox* (2nd ed. 1988).' + AUTHOR_REVIEW
     assert cite.in_text(x, 'harvard') == '(Roald Dahl, 1988)'
     first = cite.make_item({'type': 'book', 'title': 'T', 'authors': ['A, B'], 'year': 2000, 'edition': '1st', 'place': 'Dublin', 'publisher': 'P'}, {})
     assert cite.reference(first, 'harvard') == 'A, B. (2000) *T*. Dublin: P.'  # first editions are not stated
@@ -111,8 +118,8 @@ def test_case_law_in_harvard_and_bluebook_with_pinpoint():
     x = item(CASE)
     assert x['type'] == 'legal_case' and x['legal']['citation'] == '576 U.S. 644'
     assert cite.reference(x, 'harvard').startswith('*Obergefell v. Hodges* (2015) 576 U.S. 644. Supreme Court of the United States. Available at:')
-    assert cite.reference(x, 'bluebook') == '*Obergefell v. Hodges*, 576 U.S. 644 (2015-06-26).'
-    assert cite.in_text(x, 'bluebook', '650') == '(*Obergefell v. Hodges*, 576 U.S. 644, 650 (2015-06-26))'
+    assert cite.reference(x, 'bluebook') == '*Obergefell v. Hodges*, 576 U.S. 644 (2015).'  # A06: reported case: year only
+    assert cite.in_text(x, 'bluebook', '650') == '(*Obergefell v. Hodges*, 576 U.S. 644, 650 (2015))'
     assert cite.in_text(x, 'harvard') == '(Obergefell v. Hodges, 2015)'
     assert cite.reference(x, 'apa') == cite.reference(x, 'bluebook')
 
@@ -123,7 +130,7 @@ def test_lower_court_and_filing_citations_name_the_court_and_docket():
     assert cite.reference(district, 'bluebook') == '*Example Corp. v. Agency*, 700 F. Supp. 3d 1 (D.D.C. 2024).'
     f = item(FILING)
     assert f['type'] == 'court-filing' and f['container'] == 'Example Corp. v. Agency'
-    assert cite.reference(f, 'bluebook') == 'Complaint, *Example Corp. v. Agency*, No. 1:23-cv-01234, ECF No. 1 (dcd 2023-05-01).'
+    assert cite.reference(f, 'bluebook') == 'Complaint, *Example Corp. v. Agency*, No. 1:23-cv-01234, ECF No. 1 (D.D.C. May 1, 2023).'
     assert cite.reference(f, 'harvard').startswith('Complaint (2023) *Example Corp. v. Agency*, District Court, D. Columbia, No. 1:23-cv-01234, ECF No. 1.')
     with pytest.raises(ValueError, match='docket number'):
         cite.make_item({'type': 'court-filing', 'title': 'x', 'legal': {'court': 'c'}}, {})
@@ -133,8 +140,10 @@ def test_lower_court_and_filing_citations_name_the_court_and_docket():
 
 def test_legislation_from_govinfo():
     x = item(LAW)
-    assert x['type'] == 'legislation' and x['legal']['citation'] == 'Pub. L. No. 117-169'
-    assert cite.reference(x, 'bluebook') == 'Inflation Reduction Act of 2022, Pub. L. No. 117-169 (2022).'
+    assert x['type'] == 'legislation' and x['legal']['citation'] == 'Pub. L. No. 117-169' and x['legal']['kind'] == 'public-law'
+    # Bluebook cites a public law to the Statutes at Large too; a search hit does not carry it, so it is marked.
+    assert cite.reference(x, 'bluebook') == ('Inflation Reduction Act of 2022, Pub. L. No. 117-169 (2022).'
+                                             ' [Incomplete reference: missing Statutes at Large citation]')
     assert cite.reference(x, 'harvard').startswith('*Inflation Reduction Act of 2022* (2022) Pub. L. No. 117-169. Available at: https://www.govinfo.gov/')
 
 
@@ -223,7 +232,8 @@ def test_import_external_fetches_by_id_and_refuses_client_supplied_records(monke
     assert r.status_code == 201, r.text
     assert state['fetched'] == [('edition', 'OL7353617M')]
     body = r.json()
-    assert body['items'][0]['formatted']['bluebook']['reference'] == 'Roald Dahl, *Fantastic Mr Fox* (2nd ed. 1988).'
+    assert body['items'][0]['formatted']['bluebook']['reference'] == 'Roald Dahl, *Fantastic Mr Fox* (2nd ed. 1988).' + AUTHOR_REVIEW
+    assert body['items'][0]['reviewRequired'] == ['author names need review']
     work = c.post('/citations/projects/p/import-external', json={'kind': 'work', 'id': 'OL45804W', 'expectedProjectRevision': 2})
     assert work.status_code == 422 and 'edition' in work.json()['detail']
     stale = c.post('/citations/projects/p/import-external', json={'kind': 'edition', 'id': 'OL7353617M', 'expectedProjectRevision': 1})

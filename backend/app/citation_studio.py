@@ -62,7 +62,14 @@ CORRECTABLE = ('type', 'authors', 'year', 'yearSuffix', 'title', 'container', 'v
                'url', 'accessed', 'edition', 'place', 'isbn', 'legal')
 BOOK_FIELDS = ('edition', 'place', 'isbn')  # 1.1: only stored (and fingerprinted) when present
 LEGAL_TYPES = ('legal_case', 'legislation', 'regulation', 'court-filing')
-LEGAL_KEYS = ('court', 'courtAbbrev', 'citation', 'docketNumber', 'entryNumber', 'jurisdiction', 'decided')
+LEGAL_KEYS = ('court', 'courtAbbrev', 'citation', 'docketNumber', 'entryNumber', 'jurisdiction', 'decided', 'kind', 'codeEdition',
+              'version')
+LEGAL_KINDS = ('case', 'filing', 'docket', 'bill', 'public-law', 'private-law', 'statute', 'usc', 'cfr', 'federal-register')
+# A06: the Harvard variant these forms follow is pinned (owner to confirm the edition before any public enablement).
+HARVARD_EDITION = 'Cite Them Right, 12th edn (2022): owner confirmation pending'
+STYLE_EDITIONS = {'harvard': HARVARD_EDITION, 'apa': 'APA 7th edition',
+                  'bluebook': 'Bluebook-style (21st edn conventions): not an official Bluebook implementation',
+                  'harvard-erw-v132': 'ERW v1.3.2 (preserved)'}
 ACCESS_STATES = ('metadata-only', 'full-text-public', 'full-text-borrowable', 'full-text-restricted',
                  'filing-available-free', 'filing-not-in-archive', 'unknown')
 MONTHS = ('January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November',
@@ -382,12 +389,49 @@ _RECORD_TYPES = {'bibliographic-edition': 'book', 'bibliographic-work': 'book', 
 _OPENABLE = ('full-text-public', 'full-text-borrowable', 'full-text-restricted', 'filing-available-free')
 
 
+SERVABLE_REDISTRIBUTION = ('allowed', 'metadata-only', 'link-only')
+
+
+def validated_source_record(record: Any) -> dict:
+    """A04: the full Core contract (vendored verbatim, revision 1.1), not the contract label. A05: a record whose rights
+    do not allow redistribution is refused. Raises ValueError."""
+    from .research_source_contract import validate_record
+    if not isinstance(record, dict):
+        raise ValueError('Not a research source record')
+    try:
+        checked = validate_record(record).model_dump(mode='json', by_alias=True)
+    except ValueError as exc:  # pydantic ValidationError is a ValueError
+        raise ValueError('Not a conforming research source record') from exc
+    if checked['rights']['redistribution'] not in SERVABLE_REDISTRIBUTION:
+        raise ValueError('The source record\'s rights do not allow it to be cited from SC (' + checked['rights']['redistribution'] + ')')
+    return checked
+
+
+def record_matches_request(record: dict, kind: str, ident: str) -> bool:
+    """A04: the server-fetched record must be the one that was asked for."""
+    ids = record.get('identifiers') or {}
+    if kind == 'record':
+        return record.get('record_id') == ident
+    if kind == 'edition':
+        return record.get('record_class') == 'bibliographic-edition' and ids.get('openlibrary_edition') == ident
+    if kind == 'work':
+        return record.get('record_class') == 'bibliographic-work' and ids.get('openlibrary_work') == ident
+    if kind == 'isbn':
+        try:
+            return record.get('record_class') == 'bibliographic-edition' and bool(ids.get('isbn13')) and ids['isbn13'] == isbn13(ident)
+        except ValueError:
+            return False
+    return False
+
+
+_LEGAL_KIND_BY_CLASS = {'judicial-opinion': 'case', 'court-filing': 'filing', 'court-docket': 'docket'}
+
+
 def from_source_record(record: dict, *, allow_work_level: bool = False) -> tuple[dict, dict]:
     """A Core research-source record (fetched server-side from the Library) as Citation Studio fields + provenance.
     Books are cited by edition (owner decision OL-D3): a work-level record is refused unless the owner explicitly
     accepts it, and then it is marked ``editionStatus: unverified``. Nothing is invented: missing parts stay missing."""
-    if not isinstance(record, dict) or record.get('schema') != SOURCE_RECORD_CONTRACT:
-        raise ValueError('Not a research source record')
+    record = validated_source_record(record)
     rc = record.get('record_class')
     if rc not in _RECORD_TYPES:
         raise ValueError('Unsupported research source record class')
@@ -418,17 +462,28 @@ def from_source_record(record: dict, *, allow_work_level: bool = False) -> tuple
     elif rc == 'official-document':
         fields['publisher'] = meta.get('issuing_body')
     else:
-        citation = ids.get('reporter_citation') or next(iter(meta.get('citations') or []), '') or ids.get('public_law') \
-            or ids.get('usc_section') or ids.get('cfr_section') or ids.get('fr_citation') or ''
-        fields['legal'] = {'court': meta.get('court'), 'courtAbbrev': meta.get('court_id'), 'citation': citation,
+        # A06: statutory/regulatory citations come from Core's confirmed ``legal_citation``; a reporter citation from
+        # the provider; the court abbreviation ONLY from the provider's court citation string (never its court id).
+        citation = ids.get('reporter_citation') or next(iter(meta.get('citations') or []), '') or meta.get('legal_citation') or ''
+        kind = _LEGAL_KIND_BY_CLASS.get(rc) or meta.get('legal_kind') or ''
+        fields['legal'] = {'court': meta.get('court'), 'courtAbbrev': meta.get('court_citation_string'), 'citation': citation,
                            'docketNumber': meta.get('docket_number'), 'entryNumber': meta.get('entry_number'),
-                           'decided': record.get('issued')}
+                           'decided': record.get('issued'), 'kind': kind if kind in LEGAL_KINDS else '',
+                           'codeEdition': meta.get('code_edition'), 'version': meta.get('bill_version')}
         if rc in ('court-filing', 'court-docket') and meta.get('case_name'):
             fields['container'] = meta['case_name']
+    rights = record['rights']
     provenance = {'metadataAuthority': 'research-source:' + str(record.get('provider_id', '')),
                   'sourceRecordId': record.get('record_id'), 'sourceRecordContract': SOURCE_RECORD_CONTRACT,
+                  'sourceRecordContractRevision': '1.1',
                   'providerEndpoint': prov.get('endpoint'), 'retrievedAt': prov.get('retrieved_at'),
-                  'responseSha256': prov.get('response_sha256'), 'executor': prov.get('executor')}
+                  'responseSha256': prov.get('response_sha256'), 'executor': prov.get('executor'),
+                  'cacheStatus': prov.get('cache_status'),
+                  # A04/A05: the evidence behind author/access metadata and the rights the source was cited under.
+                  'supportingLookups': [{'purpose': x['purpose'], 'endpoint': x['endpoint'], 'retrievedAt': x['retrieved_at'],
+                                         'responseSha256': x['response_sha256']} for x in prov.get('supporting_lookups') or []],
+                  'rightsRedistribution': rights['redistribution'], 'rightsLicense': rights['license_label'],
+                  'rightsAttribution': rights['attribution'], 'rightsTermsReference': rights['terms_reference']}
     if rc.startswith('bibliographic'):
         provenance['editionStatus'] = 'verified' if rc == 'bibliographic-edition' else 'unverified'
     if any('literal' in a for a in authors) and rc in ('bibliographic-edition', 'bibliographic-work'):
@@ -450,11 +505,18 @@ def _csl_name(p: dict) -> dict:
     return {'literal': p['literal']} if 'literal' in p else {'family': p['family'], **({'given': p['given']} if p.get('given') else {})}
 
 
+_CSL_KIND_TYPES = {'bill': 'bill', 'public-law': 'legislation', 'private-law': 'legislation', 'statute': 'legislation',
+                   'usc': 'legislation', 'cfr': 'regulation', 'federal-register': 'regulation'}
+_RIS_KIND_TYPES = {'bill': 'BILL', 'public-law': 'STAT', 'private-law': 'STAT', 'statute': 'STAT', 'usc': 'STAT',
+                   'cfr': 'GOVDOC', 'federal-register': 'GOVDOC'}
+
+
 def to_csl(items: list[dict]) -> list[dict]:
     out = []
     for x in items:
         legal = x.get('legal') or {}
-        row = {'id': x['key'], 'type': _CSL_TYPES.get(x['type'], x['type']), 'title': x['title'],
+        csl_type = _CSL_KIND_TYPES.get(legal.get('kind', '')) or _CSL_TYPES.get(x['type'], x['type'])
+        row = {'id': x['key'], 'type': csl_type, 'title': x['title'],
                'author': [_csl_name(p) for p in x['authors']], 'container-title': x['container'], 'volume': x['volume'],
                'issue': x['issue'], 'page': x['pages'], 'publisher': x['publisher'], 'publisher-place': x.get('place', ''),
                'edition': x.get('edition', ''), 'ISBN': x.get('isbn', ''), 'DOI': x['doi'], 'URL': x['url'],
@@ -467,8 +529,19 @@ def to_csl(items: list[dict]) -> list[dict]:
             row['issued'] = {'date-parts': [[x['year']]]}
         if x.get('accessed'):
             row['accessed'] = {'literal': x['accessed']}
+        if x['type'] == 'court-filing':
+            row['genre'] = 'Court filing'
+        if legal.get('kind') in ('usc', 'cfr') and legal.get('codeEdition'):
+            row['edition'] = legal['codeEdition']
+        custom = {}
         if x.get('access'):
-            row['custom'] = {'accessState': x['access'].get('state', '')}
+            custom['accessState'] = x['access'].get('state', '')
+        issues = review_items(x)
+        if issues:  # A06: an incomplete reference stays visibly incomplete in exports too
+            custom['scReviewRequired'] = issues
+            row['note'] = 'Incomplete reference: ' + '; '.join(issues)
+        if custom:
+            row['custom'] = custom
         out.append({k: v for k, v in row.items() if v not in ('', [], None)})
     return out
 
@@ -477,13 +550,15 @@ def to_ris(items: list[dict]) -> str:
     lines = []
     for x in items:
         legal = x.get('legal') or {}
-        lines.append(f"TY  - {_RIS_TYPES.get(x['type'], 'GEN')}")
+        lines.append(f"TY  - {_RIS_KIND_TYPES.get(legal.get('kind', '')) or _RIS_TYPES.get(x['type'], 'GEN')}")
         lines += [f"AU  - {p.get('literal') or p['family'] + (', ' + p['given'] if p.get('given') else '')}" for p in x['authors']]
         for tag, value in (('TI', x['title']), ('PY', str(x['year'] or '')), ('T2', x['container']), ('VL', x['volume']),
                            ('IS', x['issue']), ('SP', x['pages']), ('PB', x['publisher'] or legal.get('court', '')),
                            ('CY', x.get('place', '')), ('ET', x.get('edition', '')), ('SN', x.get('isbn', '')),
                            ('DO', x['doi']), ('UR', x['url']), ('M1', legal.get('docketNumber', '')),
-                           ('M2', legal.get('citation', '')), ('ID', x['key'])):
+                           ('M2', legal.get('citation', '')), ('M3', 'Court filing' if x['type'] == 'court-filing' else ''),
+                           ('N1', ('Incomplete reference: ' + '; '.join(review_items(x))) if review_items(x) else ''),
+                           ('ID', x['key'])):
             if value:
                 lines.append(f'{tag}  - ' + ' '.join(str(value).split()))
         lines.append('ER  - ')
@@ -542,6 +617,57 @@ def reference(item: dict, style: str = DEFAULT_STYLE) -> str:
                                  'journal': item['container'], 'volume': item['volume'], 'issue': item['issue'],
                                  'pages': item['pages'], 'publisher': item['publisher'], 'doi': item['doi'],
                                  'url': item['url'], 'verifiedByResearcher': True})['reference'] or ''
+    return _reference_core(item, style) + review_marker(item)
+
+
+def review_items(item: dict) -> list[str]:
+    """A06: what still needs the owner's review before this reference is final. Computed from the item's own fields
+    (so a correction that supplies the missing part clears it). Items without schema-1.1 content have none."""
+    out = []
+    if (item.get('provenance') or {}).get('authorStatus') == 'provider-display-names-review-required':
+        out.append('author names need review')
+    if item.get('type') in LEGAL_TYPES:
+        out += ['missing ' + m for m in legal_missing(item)]
+    return out
+
+
+def review_marker(item: dict) -> str:
+    issues = review_items(item)
+    return f" [Incomplete reference: {'; '.join(issues)}]" if issues else ''
+
+
+def legal_missing(item: dict) -> list[str]:
+    legal, kind, missing = item.get('legal') or {}, (item.get('legal') or {}).get('kind', ''), []
+    scotus = bool(_SCOTUS.match(legal.get('court', '')) or _SCOTUS.match(legal.get('courtAbbrev', '')))
+    if item['type'] == 'legal_case':
+        if not legal.get('citation') and not legal.get('docketNumber'):
+            missing.append('reporter citation or docket number')
+        if not legal.get('courtAbbrev') and not scotus:
+            missing.append('court abbreviation')
+        if not (legal.get('decided') or item.get('year')):
+            missing.append('decision date')
+        if not legal.get('citation') and legal.get('docketNumber') and not re.fullmatch(r'\d{4}-\d{2}-\d{2}', legal.get('decided') or ''):
+            missing.append('full decision date (unreported case)')
+    elif item['type'] == 'court-filing':
+        if not item.get('container'):
+            missing.append('case name')
+        if not legal.get('courtAbbrev'):
+            missing.append('court abbreviation')
+        if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', legal.get('decided') or ''):
+            missing.append('filing date')
+    elif item['type'] in ('legislation', 'regulation'):
+        if not legal.get('citation'):
+            missing.append({'federal-register': 'Federal Register volume and page'}.get(kind, 'official citation'))
+        if kind == 'public-law':
+            missing.append('Statutes at Large citation')
+        if kind in ('usc', 'cfr') and not legal.get('codeEdition'):
+            missing.append('code edition year')
+        if not item.get('year'):
+            missing.append('year')
+    return missing
+
+
+def _reference_core(item: dict, style: str) -> str:
     if style == 'bluebook':
         return _bluebook(item)
     year = year_label(item)
@@ -634,11 +760,30 @@ def _harvard_legal(item: dict, year: str) -> str:
         case = f"*{item['container']}*, " if item['container'] else ''
         out = f"{item['title']} ({year}) {case}{court}, No. {legal.get('docketNumber', '')}"
         out += (f", ECF No. {legal['entryNumber']}" if legal.get('entryNumber') else '') + '.'
+    elif item['type'] == 'legal_case' and not cite and legal.get('docketNumber'):
+        out = f"*{item['title']}* ({year}) No. {legal['docketNumber']}." + (f' {court}.' if court else '')
     else:
-        out = f"*{item['title']}* ({year})" + (f" {cite}" if cite else '') + '.'
+        edition = f" ({legal['codeEdition']} edn.)" if legal.get('kind') in ('usc', 'cfr') and legal.get('codeEdition') else ''
+        out = f"*{item['title']}* ({year})" + (f" {cite}{edition}" if cite else '') + '.'
         if item['type'] == 'legal_case' and court and court not in cite:
             out += f' {court}.'
     return out + _url_tail(item, 'harvard')
+
+
+BB_MONTHS = ('Jan.', 'Feb.', 'Mar.', 'Apr.', 'May', 'June', 'July', 'Aug.', 'Sept.', 'Oct.', 'Nov.', 'Dec.')
+
+
+def _bb_date(value: str) -> str:
+    """Bluebook T12 month abbreviations: ``2023-05-01`` -> ``May 1, 2023``; a partial date stays as given."""
+    m = re.fullmatch(r'(\d{4})-(\d{2})-(\d{2})', value or '')
+    if not m or not 1 <= int(m.group(2)) <= 12:
+        return value or ''
+    return f'{BB_MONTHS[int(m.group(2)) - 1]} {int(m.group(3))}, {m.group(1)}'
+
+
+def _bb_year(item: dict) -> str:
+    decided = (item.get('legal') or {}).get('decided') or ''
+    return decided[:4] if re.match(r'\d{4}', decided) else year_label(item)
 
 
 _SCOTUS = re.compile(r'^(scotus|supreme court of the united states|u\.?s\.? supreme court)$', re.I)
@@ -652,25 +797,35 @@ def _bb_names(item: dict) -> str:
 def _bluebook(item: dict, pin: str = '') -> str:
     """Bluebook-style citation sentence (owner decision: offered alongside Harvard for legal writing)."""
     legal, year = item.get('legal') or {}, year_label(item)
-    decided = legal.get('decided') or year
     if item['type'] == 'legal_case':
+        # A06: the court abbreviation is the provider's court citation string (or an owner correction), never a
+        # provider court id; a reported case takes the year only, an unreported one (docket number) the full date.
         cite = legal.get('citation', '')
-        court = legal.get('courtAbbrev') or legal.get('court', '')
-        court = '' if _SCOTUS.match(court) or _SCOTUS.match(legal.get('court', '')) else court
+        scotus = _SCOTUS.match(legal.get('court', '')) or _SCOTUS.match(legal.get('courtAbbrev', ''))
+        court = '' if scotus else legal.get('courtAbbrev', '')
+        when = _bb_year(item) if cite else _bb_date(legal.get('decided') or '') or year
         where = f"{cite}, {pin}" if pin and cite else (cite or (f'No. {legal["docketNumber"]}' if legal.get('docketNumber') else ''))
-        return f"*{item['title']}*, {where} ({(court + ' ') if court else ''}{decided})."
+        return f"*{item['title']}*, {where} ({(court + ' ') if court else ''}{when})."
     if item['type'] == 'court-filing':
         parts = [item['title']] + ([f"*{item['container']}*"] if item['container'] else []) + [f"No. {legal.get('docketNumber', '')}"]
         if legal.get('entryNumber'):
             parts.append(f"ECF No. {legal['entryNumber']}")
         if pin:
             parts.append(f'at {pin}')
-        court = legal.get('courtAbbrev') or legal.get('court', '')
-        return ', '.join(parts) + f" ({(court + ' ') if court else ''}{decided})."
+        court = legal.get('courtAbbrev', '')
+        when = _bb_date(legal.get('decided') or '') or year
+        return ', '.join(parts) + f" ({(court + ' ') if court else ''}{when})."
     if item['type'] in ('legislation', 'regulation'):
-        cite = legal.get('citation', '')
+        cite, kind = legal.get('citation', ''), legal.get('kind', '')
+        pin_text = f', {pin}' if pin else ''
+        if kind in ('usc', 'cfr') and cite:
+            return f"{cite}{pin_text} ({legal.get('codeEdition') or year})."
+        if kind == 'federal-register':
+            return f"{item['title']}, {cite or 'Fed. Reg.'}{pin_text} ({_bb_date(legal.get('decided') or '') or year})."
+        if kind == 'bill' and cite:
+            return f"{item['title']}, {cite}{pin_text} ({year})."
         head = (f"{item['title']}, {cite}" if item['type'] == 'legislation' else cite or f"*{item['title']}*") if cite else f"*{item['title']}*"
-        return head + (f', {pin}' if pin else '') + f' ({year}).'
+        return head + pin_text + f' ({year}).'
     who = _bb_names(item)
     lead = f'{who}, ' if who else ''
     if item['container']:  # article
@@ -777,6 +932,12 @@ def correct_item(current: dict, key: str, fields: dict, reason: str, at: str) ->
     if twin:
         raise DuplicateRecord('The corrected record would duplicate ' + twin['key'])
     previous = {k: item[k] for k in (*CORRECTABLE, 'fingerprint') if k in item}
+    prov = item.get('provenance') or {}
+    if 'authors' in fields and prov.get('authorStatus') == 'provider-display-names-review-required' \
+            and fixed['authors'] and all(p.get('family') for p in fixed['authors']):
+        # A06: the owner supplied structured names, so the provider-display-name review marker is cleared.
+        previous['authorStatus'] = prov['authorStatus']
+        item['provenance'] = {**prov, 'authorStatus': 'owner-corrected'}
     for k in CORRECTABLE:
         item.pop(k, None)
     item.update({k: fixed[k] for k in (*CORRECTABLE, 'fingerprint') if k in fixed})
@@ -1140,8 +1301,9 @@ def build_router(deps: dict[str, Callable]) -> APIRouter:
 
     def view(row, current):
         return {'schema': COLLECTION_SCHEMA, 'projectRevision': row.revision, 'styles': list(styles()),
-                'defaultStyle': DEFAULT_STYLE,
-                'items': [{**x, 'formatted': {s: {'reference': reference(x, s), 'inText': in_text(x, s)} for s in styles()}}
+                'defaultStyle': DEFAULT_STYLE, 'styleEditions': {s: STYLE_EDITIONS[s] for s in styles()},
+                'items': [{**x, 'formatted': {s: {'reference': reference(x, s), 'inText': in_text(x, s)} for s in styles()},
+                           **({'reviewRequired': review_items(x)} if review_items(x) else {})}
                           for x in current.get('items', [])]}
 
     def save(db, owner, row, current, operation):
@@ -1253,6 +1415,8 @@ def build_router(deps: dict[str, Callable]) -> APIRouter:
                 fields, provenance = from_source_record(record, allow_work_level=body.allowWorkLevel)
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
+            if not record_matches_request(validated_source_record(record), body.kind, body.id):
+                raise HTTPException(422, 'The Library returned a different record than the one requested')
             return [(fields, provenance)], {}
         return _import(project_id, request, body.expectedProjectRevision, load)
 
