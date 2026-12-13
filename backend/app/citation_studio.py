@@ -408,6 +408,9 @@ def from_source_record(record: dict, *, allow_work_level: bool = False) -> tuple
               'identifiers': {k: v for k, v in ids.items()},
               'access': {'state': access.get('state'), 'url': access.get('url'), 'checkedAt': access.get('checked_at'),
                          'basis': access.get('basis')}}
+    if rc == 'bibliographic-work':  # availability belongs to editions; a work record's "best edition" may be another one
+        fields['access'] = {'state': 'unknown', 'url': None, 'checkedAt': access.get('checked_at'),
+                            'basis': 'Work-level record: availability depends on the edition used'}
     if rc.startswith('bibliographic'):
         fields.update({'publisher': meta.get('publisher'), 'place': meta.get('place'), 'edition': meta.get('edition'),
                        'isbn': ids.get('isbn13')})
