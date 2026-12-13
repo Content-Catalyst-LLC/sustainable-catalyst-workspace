@@ -101,6 +101,7 @@ def test_work_level_import_is_refused_unless_explicitly_accepted_and_then_marked
         cite.from_source_record(WORK)
     x = item(WORK, allow_work_level=True)
     assert x['provenance']['editionStatus'] == 'unverified'
+    assert x['access']['state'] == 'unknown' and 'url' not in x['access']  # never the work's "best edition" scan
     assert x['provenance']['authorStatus'] == 'provider-display-names-review-required'
 
 
