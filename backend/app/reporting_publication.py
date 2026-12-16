@@ -66,7 +66,7 @@ class Draft(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     markdown: str = Field(min_length=1, max_length=MAX_MANUSCRIPT)
     sourceArtifactId: str | None = Field(default=None, max_length=160)
-    citationStyle: Literal[cite.ALL_STYLES] = cite.DEFAULT_STYLE
+    citationStyle: str = Field(default=cite.DEFAULT_STYLE, max_length=40, json_schema_extra=cite.style_schema)
 
     @field_validator('citationStyle')
     @classmethod
@@ -1186,7 +1186,7 @@ _EXTERNAL_PATHS = {'edition': '/books/editions/{}', 'isbn': '/books/isbn/{}', 'w
 
 
 def _external_record(kind:str, ident:str)->dict:
-    from .library_discovery_v3841 import _fetch
+    _fetch = cite.external_fetch  # A08: 404 / 429 / 503 stay distinct (not all 502)
     if kind not in _EXTERNAL_PATHS or not re.fullmatch(r'[A-Za-z0-9:\-]{3,80}', ident):
         raise HTTPException(422, 'Unknown external record reference')
     body = _fetch('/api/library/v1/external' + _EXTERNAL_PATHS[kind].format(quote(ident, safe=':')))
@@ -1194,7 +1194,7 @@ def _external_record(kind:str, ident:str)->dict:
 
 
 def _external_search(q:str, field:str, classes:str)->dict:
-    from .library_discovery_v3841 import _fetch
+    _fetch = cite.external_fetch
     if field != 'any':  # title/author/subject/ISBN are book fields
         return {'sections': [{'source': 'provider:openlibrary', 'status': 'ok',
                               **_fetch('/api/library/v1/external/books/search', {'q': q, 'field': field})}]}
@@ -1202,7 +1202,7 @@ def _external_search(q:str, field:str, classes:str)->dict:
 
 
 def _external_editions(olid:str)->dict:
-    from .library_discovery_v3841 import _fetch
+    _fetch = cite.external_fetch
     return _fetch(f'/api/library/v1/external/books/works/{olid}/editions')
 
 

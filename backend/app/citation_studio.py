@@ -46,6 +46,53 @@ def external_sources_enabled() -> bool:
     return os.environ.get('SC_WORKSPACE_CITATION_EXTERNAL_SOURCES', '').strip().lower() in ('1', 'true', 'yes', 'on')
 
 
+def external_fetch(path: str, params: dict | None = None, *, opener: Any = None) -> dict:
+    """SC-RESEARCH-SOURCES-01 A08: a Library external-sources call where missing (404), throttled (429, Retry-After
+    passed on) and unavailable (503, Retry-After) stay distinct, instead of every failure becoming 502. Uses the
+    certified Library origin, refuses redirects and caps the body exactly like the existing Library reader."""
+    from urllib.error import HTTPError
+    from urllib.request import Request as UrlRequest, build_opener
+    from .library_discovery_v3841 import _MAX_RESPONSE, _NoRedirect, _url
+    url = _url(path, params)
+    opener = opener or build_opener(_NoRedirect)
+    request = UrlRequest(url, headers={'Accept': 'application/json', 'User-Agent': 'SC-Workspace-CitationStudio'})
+    try:
+        with opener.open(request, timeout=5) as response:
+            if int(response.status) != 200:
+                raise HTTPException(502, 'Library external sources returned an unexpected status')
+            if int(response.headers.get('Content-Length', '0') or 0) > _MAX_RESPONSE:
+                raise HTTPException(502, 'Oversized Library response')
+            raw = response.read(_MAX_RESPONSE + 1)
+            if len(raw) > _MAX_RESPONSE:
+                raise HTTPException(502, 'Oversized Library response')
+    except HTTPException:
+        raise
+    except HTTPError as exc:
+        retry = str((exc.headers.get('Retry-After') if exc.headers else '') or '')
+        retry = retry if retry.isdigit() else '60'
+        if exc.code == 404:
+            raise HTTPException(404, 'External record not found in the Library') from exc
+        if exc.code == 429:
+            raise HTTPException(429, 'The Library asked us to wait; try again later', headers={'Retry-After': retry}) from exc
+        if exc.code in (502, 503, 504):
+            raise HTTPException(503, 'Library external sources are unavailable', headers={'Retry-After': retry}) from exc
+        raise HTTPException(502, 'Library external sources returned an error') from exc
+    except Exception as exc:
+        raise HTTPException(503, 'Library external sources are unreachable', headers={'Retry-After': '60'}) from exc
+    try:
+        result = json.loads(raw)
+    except ValueError as exc:
+        raise HTTPException(502, 'Invalid Library response') from exc
+    if not isinstance(result, dict):
+        raise HTTPException(502, 'Invalid Library response')
+    return result
+
+
+def style_schema(schema: dict) -> None:
+    """A09: the OpenAPI enum lists only the styles that validation accepts now (bluebook only with its flag on)."""
+    schema['enum'] = list(styles())
+
+
 def styles() -> tuple[str, ...]:
     return ALL_STYLES if external_sources_enabled() else STYLES
 DEFAULT_STYLE = 'harvard'
