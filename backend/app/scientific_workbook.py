@@ -449,6 +449,97 @@ def write_xlsx(snap: dict, binding: dict[str, str] | None = None) -> tuple[bytes
     return buf.getvalue(), report.items()
 
 
+def _xml_text(value: str) -> str:
+    return (value.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace('"', '&quot;'))
+
+
+def write_ods(snap: dict) -> tuple[bytes, list[dict]]:
+    """OpenDocument spreadsheet written natively (no office suite on the server). Typed values are exact; OpenDocument
+    formulas go back as formulas; XLSX formulas are written as their cached values and reported, because translating
+    spreadsheet formula dialects is not attempted. This is an exchange copy: offline edits return as XLSX."""
+    report = Report()
+    ns = ('xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+          'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
+          'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+          'xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2"')
+    body = []
+    for sheet in snap['sheets']:
+        cells = {parse_ref(k): v for k, v in sheet['cells'].items()}
+        max_r = max([r for r, _ in cells] or [1])
+        max_c = max([c for _, c in cells] or [1])
+        attrs = ' table:display="false"' if sheet.get('hidden') else ''
+        out = [f'<table:table table:name="{_xml_text(sheet["name"])}"{attrs}>'
+               f'<table:table-column table:number-columns-repeated="{max_c}"/>']
+        for r in range(1, max_r + 1):
+            row = []
+            for c in range(1, max_c + 1):
+                cell = cells.get((r, c))
+                if cell is None:
+                    row.append('<table:table-cell/>')
+                    continue
+                formula = ''
+                if 'f' in cell:
+                    if cell.get('fk') == 'opendocument':
+                        formula = f' table:formula="{_xml_text(cell["f"])}"'
+                    else:
+                        report.flag('formulas written as values', 'XLSX formulas are written as their cached values in '
+                                                                  'ODS; use the XLSX copy to keep formulas.')
+                t, v = cell.get('t'), cell.get('v')
+                if t == 'n':
+                    num = repr(v) if isinstance(v, float) else str(v)
+                    row.append(f'<table:table-cell office:value-type="float" office:value="{num}"{formula}>'
+                               f'<text:p>{num}</text:p></table:table-cell>')
+                elif t == 'b':
+                    word = 'true' if v else 'false'
+                    row.append(f'<table:table-cell office:value-type="boolean" office:boolean-value="{word}"{formula}>'
+                               f'<text:p>{word.upper()}</text:p></table:table-cell>')
+                elif t == 'd':
+                    row.append(f'<table:table-cell office:value-type="date" office:date-value="{_xml_text(str(v))}"{formula}>'
+                               f'<text:p>{_xml_text(str(v))}</text:p></table:table-cell>')
+                elif t == 'blank':
+                    row.append(f'<table:table-cell{formula}/>')
+                else:  # text and spreadsheet error text: always a string cell, never a formula
+                    row.append(f'<table:table-cell office:value-type="string"{formula}>'
+                               f'<text:p>{_xml_text(str(v))}</text:p></table:table-cell>')
+            out.append('<table:table-row>' + ''.join(row) + '</table:table-row>')
+        out.append('</table:table>')
+        body.append(''.join(out))
+    content = (f'<?xml version="1.0" encoding="UTF-8"?><office:document-content {ns} office:version="1.3">'
+               f'<office:body><office:spreadsheet>{"".join(body)}</office:spreadsheet></office:body>'
+               '</office:document-content>')
+    manifest = ('<?xml version="1.0" encoding="UTF-8"?><manifest:manifest '
+                'xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">'
+                '<manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/>'
+                '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>'
+                '</manifest:manifest>')
+    import zipfile as _zf
+    buf = io.BytesIO()
+    with _zf.ZipFile(buf, 'w') as z:
+        info = _zf.ZipInfo('mimetype', date_time=(2026, 1, 1, 0, 0, 0))
+        z.writestr(info, ODS_MIME, compress_type=_zf.ZIP_STORED)  # first and uncompressed, as OpenDocument requires
+        for name, data in (('content.xml', content), ('META-INF/manifest.xml', manifest)):
+            z.writestr(_zf.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0)), data.encode('utf-8'), compress_type=_zf.ZIP_DEFLATED)
+    return buf.getvalue(), report.items()
+
+
+TEMPLATES = {
+    'blank': {'label': 'Blank workbook', 'sheets': [{'name': 'Sheet1', 'hidden': False, 'cells': {}}]},
+    'observations': {'label': 'Field observations (data + units + notes)', 'sheets': [
+        {'name': 'Observations', 'hidden': False, 'cells': {
+            'A1': {'t': 's', 'v': 'sample_id'}, 'B1': {'t': 's', 'v': 'sampled_on'}, 'C1': {'t': 's', 'v': 'value'},
+            'D1': {'t': 's', 'v': 'uncertainty'}, 'E1': {'t': 's', 'v': 'method'}, 'F1': {'t': 's', 'v': 'notes'}}},
+        {'name': 'Units', 'hidden': False, 'cells': {
+            'A1': {'t': 's', 'v': 'column'}, 'B1': {'t': 's', 'v': 'unit'}, 'C1': {'t': 's', 'v': 'missing_tokens'},
+            'D1': {'t': 's', 'v': 'description'},
+            'A2': {'t': 's', 'v': 'sample_id'}, 'B2': {'t': 's', 'v': 'identifier (text)'},
+            'A3': {'t': 's', 'v': 'sampled_on'}, 'B3': {'t': 's', 'v': 'date'},
+            'A4': {'t': 's', 'v': 'value'}, 'B4': {'t': 's', 'v': ''}, 'C4': {'t': 's', 'v': 'NA'},
+            'A5': {'t': 's', 'v': 'uncertainty'}, 'B5': {'t': 's', 'v': 'same unit as value (1 SD)'}}},
+        {'name': 'Notes', 'hidden': False, 'cells': {
+            'A1': {'t': 's', 'v': 'Provenance, instruments, protocol and any exclusions. Keep identifiers as text.'}}}]},
+}
+
+
 def range_rows(sheet: dict, rng: str | None) -> list[list[dict | None]]:
     cells = sheet['cells']
     if rng:
@@ -878,6 +969,57 @@ def build_router(deps: dict) -> 'APIRouter':
             reg['workbooks'].append(wb)
             updated = save_registry(db, owner, row, reg, 'workbook-import-' + uuid4().hex)
             return JSONResponse({'workbook': public(wb), 'projectRevision': updated.revision}, status_code=201, headers=H)
+
+    class New(BaseModel):
+        model_config = ConfigDict(extra='forbid')
+        title: str = Field(min_length=1, max_length=200)
+        template: Literal['blank', 'observations'] = 'blank'
+        expectedProjectRevision: int = Field(ge=1)
+
+    @router.get('/templates')
+    def templates(request: Request):
+        deps['subject'](request)
+        return JSONResponse({'templates': [{'id': k, 'label': v['label'], 'sheets': [s['name'] for s in v['sheets']]}
+                                           for k, v in TEMPLATES.items()]}, headers=H)
+
+    @router.post('/projects/{project_id}/new', status_code=201)
+    def new_workbook(project_id: str, body: New, request: Request):
+        """A workbook created in the Studio from a built-in template. Its generated XLSX is kept as the original."""
+        owner = deps['subject'](request); deps['write'](request)
+        snap = snapshot(json.loads(json.dumps(TEMPLATES[body.template]['sheets'])))
+        raw, _ = write_xlsx(snap)
+        with deps['session']() as db:
+            row = deps['locked_project'](db, owner, project_id)
+            if row.revision != body.expectedProjectRevision:
+                raise HTTPException(409, 'Workspace project changed. Reload before creating a workbook.')
+            reg = registry_of(row.package)
+            name = re.sub(r'[^A-Za-z0-9._-]+', '-', body.title.strip())[:60] or 'workbook'
+            original = put(db, owner, project_id, 'workbook-original', name + '.xlsx',
+                           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', raw,
+                           {'kind': 'scientific-workbook-original', 'format': 'xlsx', 'template': body.template})
+            stored = put_snapshot(db, owner, project_id, snap)
+            wb = {'workbookId': 'workbook-' + uuid4().hex, 'title': body.title.strip(), 'createdAt': now(),
+                  'revisions': [{'revision': 1, 'createdAt': now(), 'origin': 'template:' + body.template,
+                                 'parentRevision': None, 'format': 'xlsx', 'original': original, 'snapshot': stored,
+                                 'summary': summary(snap), 'unsupported': [], 'reader': READER}], 'datasets': []}
+            reg['workbooks'].append(wb)
+            updated = save_registry(db, owner, row, reg, 'workbook-new-' + uuid4().hex)
+            return JSONResponse({'workbook': public(wb), 'projectRevision': updated.revision}, status_code=201, headers=H)
+
+    @router.get('/projects/{project_id}/workbooks/{workbook_id}/export.ods')
+    def export_ods(project_id: str, workbook_id: str, request: Request, revision: int | None = None):
+        owner = deps['subject'](request)
+        with deps['session']() as db:
+            row = deps['project'](db, owner, project_id)
+            wb = find(registry_of(row.package), workbook_id)
+            rev = revision_of(wb, revision)
+            snap = load(db, owner, project_id, rev)
+        data, notes = write_ods(snap)
+        name = re.sub(r'[^A-Za-z0-9._-]+', '-', wb['title'])[:60] or 'workbook'
+        return Response(data, media_type='application/vnd.oasis.opendocument.spreadsheet', headers={
+            **H, 'Content-Disposition': f'attachment; filename="{name}-r{rev["revision"]}.ods"',
+            'X-Workbook-Export-Notes': '; '.join(f"{n['feature']} ({n['count']})" for n in notes) or 'none',
+            'Content-Security-Policy': "default-src 'none'"})
 
     @router.get('/projects/{project_id}/workbooks/{workbook_id}')
     def open_workbook(project_id: str, workbook_id: str, request: Request, revision: int | None = None):

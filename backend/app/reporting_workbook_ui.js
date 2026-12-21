@@ -34,6 +34,11 @@ E('wbImport').onclick=run(async()=>{
  try{const r=await wbApi(wbPath('/import'),body);status('Imported “'+r.workbook.title+'” as revision 1. The original file is kept unchanged.');
   E('wbFile').value='';E('wbTitle').value='';await wbLoad();await wbOpen(r.workbook.workbookId)}finally{E('wbImport').disabled=false}
 });
+E('wbNew').onclick=run(async()=>{
+ const title=E('wbTitle').value.trim()||(E('wbTemplate').selectedOptions[0].textContent);
+ const r=await wbApi(wbPath('/new'),{title,template:E('wbTemplate').value,expectedProjectRevision:await wbProjRev()});
+ status('Created “'+r.workbook.title+'” (revision 1) from the '+E('wbTemplate').selectedOptions[0].textContent.toLowerCase()+' template.');
+ E('wbTitle').value='';await wbLoad();await wbOpen(r.workbook.workbookId)});
 async function wbOpen(id,revision){
  const r=await api(wbPath('/workbooks/'+encodeURIComponent(id)+(revision?'?revision='+revision:'')));
  WB.cur=r;WB.pending={};WB.sel=null;WB.ret=null;if(!WB.sheet||!r.snapshot.sheets.some(s=>s.name===WB.sheet))WB.sheet=r.snapshot.sheets[0]?.name;
@@ -49,7 +54,10 @@ function wbRender(){
  const dl=wbEl('button','Offline copy (.xlsx)');dl.type='button';dl.title='Download this revision for LibreOffice Calc or Excel';
  dl.onclick=()=>{const a=document.createElement('a');a.href=wbPath('/workbooks/'+encodeURIComponent(w.workbookId)+'/export.xlsx?revision='+rev.revision);a.download='';document.body.append(a);a.click();a.remove();
   status('Offline copy of workbook revision '+rev.revision+' downloaded. Edit it in Calc, save as XLSX, then use “Return edited workbook”.')};
- head.append(dl);box.append(head);
+ const od=wbEl('button','ODS copy');od.type='button';od.title='OpenDocument exchange copy (values; XLSX formulas are written as values). Return offline edits as XLSX.';
+ od.onclick=()=>{const a=document.createElement('a');a.href=wbPath('/workbooks/'+encodeURIComponent(w.workbookId)+'/export.ods?revision='+rev.revision);a.download='';document.body.append(a);a.click();a.remove();
+  status('ODS copy of workbook revision '+rev.revision+' downloaded. Formulas imported from XLSX are written as values in ODS; use the XLSX copy for offline editing.')};
+ head.append(dl,od);box.append(head);
  const meta=wbEl('p',rev.summary.cells.toLocaleString()+' cells · '+rev.summary.formulas+' formulas'+(rev.summary.formulasWithoutCachedValue?' ('+rev.summary.formulasWithoutCachedValue+' without a cached result — open in Calc to calculate)':'')+
   ' · snapshot SHA-256 '+rev.snapshot.sha256.slice(0,12)+(w.revisions[0].original?' · original '+w.revisions[0].original.filename+' kept unchanged':''),'minor');box.append(meta);
  const unsup=(rev.unsupported||w.revisions[0].unsupported||[]);
