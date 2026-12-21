@@ -37,6 +37,7 @@ from . import publication_layout as layout
 from . import docx_manuscript
 from . import document_lifecycle as lifecycle
 from . import scientific_outputs as sco
+from . import portable_manuscript as portable
 
 router = APIRouter(prefix='/publication', tags=['Scientific Publication Studio'])
 SCHEMA = 'sc-scientific-publication/1.0'
@@ -496,6 +497,7 @@ def publication_ui(request:Request):
     script+='\n'+Path(__file__).with_name('reporting_publication_visual.js').read_text()
     script+='\n'+Path(__file__).with_name('reporting_outputs_ui.js').read_text()
     script+='\n'+Path(__file__).with_name('reporting_scientific_outputs_ui.js').read_text()
+    script+='\n'+Path(__file__).with_name('reporting_portable_ui.js').read_text()
     html=Path(__file__).with_name('reporting_publication_ui.html').read_text()
     script_hash=base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
     # Self-hosted Tiptap bundle. No CDN or external editor service.
@@ -688,63 +690,69 @@ def list_documents(project_id:str,request:Request):
 def save_document(project_id:str,body:Save,request:Request):
     owner=_subject(request);_write(request)
     with session_scope() as db:
-        row=_locked_project(db,owner,project_id)
-        if row.revision!=body.expectedProjectRevision:
-            raise HTTPException(409,'Workspace project changed. Reload before saving.')
-        if body.documentId and body.documentId in lifecycle.hidden(row.package,'publication'):
-            raise HTTPException(409,'This draft is in Trash. Restore it before saving a new revision.')
-        _require_active_files(row,[body.sourceArtifactId] if body.documentId is None else [])
-        former=snapshots(row.package,body.documentId) if body.documentId else []
-        last=former[-1] if former else None
-        if (last['revision'] if last else 0)!=body.expectedDocumentRevision:
-            raise HTTPException(409,'Publication revision changed. Reload before saving.')
-        if body.documentId and last is None:
-            raise HTTPException(404,'Publication not found in this project.')
-        if last and body.sourceArtifactId!=(last.get('source') or {}).get('artifactId'):
-            raise HTTPException(409,'Source cannot be changed within a publication lineage.')
-        source=_source_meta(db,owner,project_id,body.sourceArtifactId)
-        import_record=(last or {}).get('importRecord')
-        if last is None and source and source['filename'].lower().endswith('.docx'):
-            _,raw=_original_asset(db,owner,project_id,source['artifactId'])
-            import_record=_public_report(_docx_conversion(project_id,source,raw))
-        _,figures=render_html(body.markdown)
-        _require_active_files(row,figures)
-        figure_sources=_verify_figures(db,owner,project_id,figures)
-        # SC-OUTPUT-01: pin the exact registered output versions this revision inserts (rights gate enforced here).
-        output_sources=sco.pins(row.package,figures,parse_blocks(body.markdown))
-        sco.verify_pins(db,owner,project_id,{'outputSources':output_sources},_original_asset)
-        document_id=body.documentId or 'publication-'+uuid4().hex
-        version=(last['revision']+1) if last else 1
-        from datetime import datetime,timezone
-        publication={'schema':SCHEMA,'documentId':document_id,'revision':version,
-              'title':body.title.strip(),'markdown':body.markdown,'publicationType':body.publicationType,'source':source,
-              'figureSources':figure_sources,'citations':cite.freeze(body.markdown,cite.collection(row.package),body.citationStyle),
-              'createdAt':datetime.now(timezone.utc).isoformat(),
-              'projectRevision':row.revision+1,'markdownSHA256':hashlib.sha256(body.markdown.encode()).hexdigest(),
-              'scientificStatus':'unreviewed','rightsStatus':'not-redistribution-approved',
-              'computationsExecuted':False,'sourceBytesModified':False}
-        if import_record:publication['importRecord']=import_record
-        if output_sources:publication['outputSources']=output_sources
-        project=deepcopy(row.package['project'])
-        # Keep one live head per document. Earlier versions are preserved by
-        # Workspace's immutable project-revision repository, not duplicated in
-        # every subsequent ProjectHead JSON package.
-        found=False
-        for item in project['objects']:
-            if (item.get('type')=='scientific-publication' and
-                item.get('publication',{}).get('documentId')==document_id):
-                item['publication']=publication
-                found=True
-                break
-        if not found:
-            project['objects'].append({'id':'publication-head-'+document_id[12:],
-                                       'type':'scientific-publication','publication':publication})
-        payload=ProjectStoreRequest.model_validate({'schema':'sc-workspace-sync-push/1.0',
-           'sourceProjectId':project_id,'projectTitle':row.title,'expectedRevision':row.revision,
-           'operationId':'publication-save-'+uuid4().hex,'project':project})
-        updated,_=repository.store_project(db,owner,payload)
-        return JSONResponse({'document':publication,'project':repository.project_metadata(updated)},
-                            status_code=201,headers=HEADERS)
+        return _store_revision(db,owner,project_id,body)
+
+
+def _store_revision(db,owner:str,project_id:str,body:Save,extra:dict|None=None):
+    """One save path for the editor and for reviewed portable returns: same locks, revision checks, pins and gates."""
+    row=_locked_project(db,owner,project_id)
+    if row.revision!=body.expectedProjectRevision:
+        raise HTTPException(409,'Workspace project changed. Reload before saving.')
+    if body.documentId and body.documentId in lifecycle.hidden(row.package,'publication'):
+        raise HTTPException(409,'This draft is in Trash. Restore it before saving a new revision.')
+    _require_active_files(row,[body.sourceArtifactId] if body.documentId is None else [])
+    former=snapshots(row.package,body.documentId) if body.documentId else []
+    last=former[-1] if former else None
+    if (last['revision'] if last else 0)!=body.expectedDocumentRevision:
+        raise HTTPException(409,'Publication revision changed. Reload before saving.')
+    if body.documentId and last is None:
+        raise HTTPException(404,'Publication not found in this project.')
+    if last and body.sourceArtifactId!=(last.get('source') or {}).get('artifactId'):
+        raise HTTPException(409,'Source cannot be changed within a publication lineage.')
+    source=_source_meta(db,owner,project_id,body.sourceArtifactId)
+    import_record=(last or {}).get('importRecord')
+    if last is None and source and source['filename'].lower().endswith('.docx'):
+        _,raw=_original_asset(db,owner,project_id,source['artifactId'])
+        import_record=_public_report(_docx_conversion(project_id,source,raw))
+    _,figures=render_html(body.markdown)
+    _require_active_files(row,figures)
+    figure_sources=_verify_figures(db,owner,project_id,figures)
+    # SC-OUTPUT-01: pin the exact registered output versions this revision inserts (rights gate enforced here).
+    output_sources=sco.pins(row.package,figures,parse_blocks(body.markdown))
+    sco.verify_pins(db,owner,project_id,{'outputSources':output_sources},_original_asset)
+    document_id=body.documentId or 'publication-'+uuid4().hex
+    version=(last['revision']+1) if last else 1
+    from datetime import datetime,timezone
+    publication={'schema':SCHEMA,'documentId':document_id,'revision':version,
+          'title':body.title.strip(),'markdown':body.markdown,'publicationType':body.publicationType,'source':source,
+          'figureSources':figure_sources,'citations':cite.freeze(body.markdown,cite.collection(row.package),body.citationStyle),
+          'createdAt':datetime.now(timezone.utc).isoformat(),
+          'projectRevision':row.revision+1,'markdownSHA256':hashlib.sha256(body.markdown.encode()).hexdigest(),
+          'scientificStatus':'unreviewed','rightsStatus':'not-redistribution-approved',
+          'computationsExecuted':False,'sourceBytesModified':False}
+    if import_record:publication['importRecord']=import_record
+    if output_sources:publication['outputSources']=output_sources
+    if extra:publication.update(extra)
+    project=deepcopy(row.package['project'])
+    # Keep one live head per document. Earlier versions are preserved by
+    # Workspace's immutable project-revision repository, not duplicated in
+    # every subsequent ProjectHead JSON package.
+    found=False
+    for item in project['objects']:
+        if (item.get('type')=='scientific-publication' and
+            item.get('publication',{}).get('documentId')==document_id):
+            item['publication']=publication
+            found=True
+            break
+    if not found:
+        project['objects'].append({'id':'publication-head-'+document_id[12:],
+                                   'type':'scientific-publication','publication':publication})
+    payload=ProjectStoreRequest.model_validate({'schema':'sc-workspace-sync-push/1.0',
+       'sourceProjectId':project_id,'projectTitle':row.title,'expectedRevision':row.revision,
+       'operationId':'publication-save-'+uuid4().hex,'project':project})
+    updated,_=repository.store_project(db,owner,payload)
+    return JSONResponse({'document':publication,'project':repository.project_metadata(updated)},
+                        status_code=201,headers=HEADERS)
 
 
 # SC-PUB-DRAFT-01: Trash, Restore and permanent deletion of private drafts (see document_lifecycle).
@@ -996,7 +1004,15 @@ def _docx_rich(doc, content: str, style: str | None = None, para=None):
     return para
 
 
-def _docx(pub:dict,figure_bytes:dict[str,bytes]):
+def _portable_blocks(pub: dict) -> list[dict]:
+    """SC-AUTHOR-02: the same derived view, but citation markers stay as typed and each block knows its saved chunk."""
+    blocks=[]
+    for index,chunk in enumerate(portable.chunks(pub['markdown'])):
+        blocks.extend({**b,'chunk':index} for b in parse_blocks(chunk))
+    return number_blocks(mark_references(layout.without_repeated_title(blocks,pub['title'])))
+
+
+def _docx(pub:dict,figure_bytes:dict[str,bytes],portable_binding:dict|None=None):
     from docx import Document
     from docx.shared import Inches,Pt
     doc=Document()
@@ -1013,12 +1029,18 @@ def _docx(pub:dict,figure_bytes:dict[str,bytes]):
     footer=section.footer.paragraphs[0]
     footer.text=BRAND_NAME+' · '+_publication_label(pub)+' · Saved revision '+str(pub['revision'])
     footer.style=doc.styles['Footer']
-    doc.add_paragraph(_publication_label(pub).upper(),style='Subtitle')
+    if portable_binding:portable.ensure_styles(doc)
+    front='SC Front Matter' if portable_binding else None
+    doc.add_paragraph(_publication_label(pub).upper(),style=front or 'Subtitle')
     doc.add_heading(pub['title'],0)
-    doc.add_paragraph('Saved revision '+str(pub['revision'])+' · Scientific verification not performed')
-    for block in _publication_blocks(pub):
-        k=block['kind']
-        if k=='heading':
+    doc.add_paragraph('Saved revision '+str(pub['revision'])+' · Scientific verification not performed',style=front)
+    if portable_binding:doc.add_paragraph(portable.GENERATED_NOTE,style=front)
+    body=doc.element.body
+    for number,block in enumerate(_portable_blocks(pub) if portable_binding else _publication_blocks(pub)):
+        k=block['kind'];before=len(body)
+        if portable_binding and k in ('code','math'):
+            doc.add_paragraph(block['text'],style=portable.STYLE_EQUATION if k=='math' else portable.STYLE_CODE)
+        elif k=='heading':
             heading=doc.add_heading('',level=min(block['level'],4));_docx_rich(doc,block['text'],para=heading)
         elif k=='paragraph':_docx_rich(doc,block['text'])
         elif k=='reference':
@@ -1054,7 +1076,38 @@ def _docx(pub:dict,figure_bytes:dict[str,bytes]):
             cap=doc.add_paragraph(style='Caption')
             if block['label']:cap.add_run(block['label']+' ').bold=True
             cap.add_run(_unpark(_park(block['caption']),False))
-    buf=BytesIO();doc.save(buf);return buf.getvalue()
+        if portable_binding:
+            elements=list(body);tail=1 if elements and elements[-1].tag.endswith('}sectPr') else 0
+            added=elements[before-tail:len(elements)-tail]
+            if added:portable.bookmark(added[0],block['chunk'],number+1)
+            if k=='figure':
+                for e in added:portable.mark_picture(e,block['assetId'])
+    if portable_binding:
+        frozen=cite.bibliography_record(pub.get('citations'))
+        if frozen and frozen['items']:
+            doc.add_paragraph('References generated by Citation Studio ('+frozen['style']+'; not imported back)',
+                              style=portable.STYLE_BIBLIOGRAPHY)
+            for item in frozen['items']:
+                entry=_docx_rich(doc,item['reference'],portable.STYLE_BIBLIOGRAPHY)
+                entry.paragraph_format.left_indent=Inches(0.5);entry.paragraph_format.first_line_indent=Inches(-0.5)
+    buf=BytesIO();doc.save(buf)
+    return portable.with_custom_properties(buf.getvalue(),portable_binding) if portable_binding else buf.getvalue()
+
+
+def _export_inputs(db,owner:str,project_id:str,pub:dict):
+    """Every pinned figure, output and original re-read and re-hashed before any export of a saved revision."""
+    expected={x['artifactId']:x['sha256'] for x in pub.get('figureSources',[])}
+    figures,media_types={},{}
+    for aid,digest in expected.items():
+        meta,raw=_original_asset(db,owner,project_id,aid)
+        if meta['sha256']!=digest:raise HTTPException(409,'Saved figure source hash changed.')
+        media_types[aid],figures[aid]=figure_payload(meta['filename'],raw)
+    sco.verify_pins(db,owner,project_id,pub,_original_asset)
+    if pub.get('source'):
+        source_id=pub['source']['artifactId'];meta,_=_original_asset(db,owner,project_id,source_id)
+        if meta['sha256']!=pub['source']['sha256']:
+            raise HTTPException(409,'Original manuscript hash changed.')
+    return figures,media_types
 
 
 @router.get('/projects/{project_id}/documents/{document_id}/export.{format}')
@@ -1063,17 +1116,7 @@ def export_publication(project_id:str,document_id:str,format:str,request:Request
     owner=_subject(request)
     with session_scope() as db:
         _,pub=_saved(db,owner,project_id,document_id,revision)
-        expected={x['artifactId']:x['sha256'] for x in pub.get('figureSources',[])}
-        figures,media_types={},{}
-        for aid,digest in expected.items():
-            meta,raw=_original_asset(db,owner,project_id,aid)
-            if meta['sha256']!=digest:raise HTTPException(409,'Saved figure source hash changed.')
-            media_types[aid],figures[aid]=figure_payload(meta['filename'],raw)
-        sco.verify_pins(db,owner,project_id,pub,_original_asset)
-        if pub.get('source'):
-            source_id=pub['source']['artifactId'];meta,_=_original_asset(db,owner,project_id,source_id)
-            if meta['sha256']!=pub['source']['sha256']:
-                raise HTTPException(409,'Original manuscript hash changed.')
+        figures,media_types=_export_inputs(db,owner,project_id,pub)
     if format=='html':
         uri={k:'data:'+media_types[k]+';base64,'+base64.b64encode(v).decode('ascii') for k,v in figures.items()}
         data=_as_html(pub,uri); media='text/html; charset=utf-8'
@@ -1090,6 +1133,176 @@ def export_publication(project_id:str,document_id:str,format:str,request:Request
                 'X-Publication-Revision-SHA256':pub['markdownSHA256'],
                  'X-Publication-Layout-Status':layout.audit_layout(pub['markdown'],pub['title'])['status'],
                 'Content-Security-Policy':"sandbox" if format=='html' else "default-src 'none'"})
+
+
+# SC-AUTHOR-01 / AUTHOR-02: portable exact-revision manuscript for offline editing, and its reviewed return.
+MAX_PORTABLE_RETURN = 25 * 1024 * 1024
+
+
+class PortableReturn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    filename: str = Field(min_length=1, max_length=200)
+    contentBase64: str = Field(min_length=4, max_length=(MAX_PORTABLE_RETURN * 4) // 3 + 8)
+
+
+class PortableSave(PortableReturn):
+    expectedProjectRevision: int = Field(ge=1)
+    expectedDocumentRevision: int = Field(ge=1)
+    candidateSHA256: str = Field(pattern=r'^[a-f0-9]{64}$')
+    mergeOntoNewer: bool = False
+
+
+def _returned_bytes(body: PortableReturn) -> bytes:
+    try:
+        raw = base64.b64decode(body.contentBase64, validate=True)
+    except Exception:
+        raise HTTPException(422, 'The returned file is not valid base64.') from None
+    if len(raw) > MAX_PORTABLE_RETURN:
+        raise HTTPException(413, 'The returned file exceeds the portable return limit.')
+    return raw
+
+
+@router.get('/projects/{project_id}/documents/{document_id}/portable.docx')
+def portable_export(project_id: str, document_id: str, request: Request, revision: int | None = None):
+    owner = _subject(request)
+    with session_scope() as db:
+        _, pub = _saved(db, owner, project_id, document_id, revision)
+        figures, _ = _export_inputs(db, owner, project_id, pub)
+    try:
+        data = _docx(pub, figures, portable.binding(project_id, pub))
+    except ImportError as exc:
+        raise HTTPException(503, 'DOCX export dependencies not installed.') from exc
+    filename = 'scientific-publication-v' + str(pub['revision']) + '-portable.docx'
+    return Response(data, media_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    headers={**HEADERS, 'Content-Disposition': f'attachment; filename="{filename}"',
+                             'X-Publication-Revision-SHA256': pub['markdownSHA256'],
+                             'X-Portable-Schema': portable.SCHEMA, 'Content-Security-Policy': "default-src 'none'"})
+
+
+def _portable_review(db, owner: str, project_id: str, document_id: str, raw: bytes, filename: str) -> dict:
+    """Read-only: what saving this returned file would change. The binding names a base; the server verifies it."""
+    refusals = portable.package_refusals(raw)
+    if refusals:
+        raise HTTPException(422, {'code': 'portable-return-refused', 'message': refusals[0], 'reasons': refusals})
+    found = portable.read_binding(raw)
+    if not found or found.get('Schema') != portable.SCHEMA:
+        raise HTTPException(422, {'code': 'portable-binding-missing', 'message':
+                                  'This file is not a Studio portable copy. Download a portable copy of the saved '
+                                  'revision, edit that file and return it; other Word files are imported as new sources.'})
+    if found.get('ProjectId') != project_id or found.get('DocumentId') != document_id:
+        raise HTTPException(409, {'code': 'portable-binding-other-document', 'message':
+                                  'This portable copy belongs to a different project or publication. Nothing was read.'})
+    try:
+        base_revision = int(found.get('BaseRevision') or '')
+    except ValueError:
+        raise HTTPException(409, {'code': 'portable-binding-invalid', 'message': 'The portable binding is damaged.'}) from None
+    row, base = _saved(db, owner, project_id, document_id, base_revision)
+    if base['markdownSHA256'] != found.get('BaseMarkdownSHA256'):
+        raise HTTPException(409, {'code': 'portable-binding-mismatch', 'message':
+                                  'The portable binding does not match saved revision ' + str(base_revision) +
+                                  '. The file was altered or is not from this Studio. Nothing was read.'})
+    figures, _ = _export_inputs(db, owner, project_id, base)
+    base_read = portable.read_portable(_docx(base, figures, portable.binding(project_id, base)))
+    returned = portable.read_portable(raw)
+    pinned = {x['artifactId'] for x in base.get('figureSources', [])}
+    foreign = sorted(set(returned['pinnedFigures']) - pinned)
+    if foreign:
+        raise HTTPException(409, {'code': 'portable-figure-not-pinned', 'message':
+                                  'The returned file names figures that the base revision does not pin. Nothing was read.',
+                                  'figures': foreign[:20]})
+    result = portable.reconcile(base['markdown'], base_read, returned)
+    head = snapshots(row.package, document_id)[-1]
+    title = (returned['title'] or base['title']).strip()[:200] or base['title']
+    file_sha = portable.sha256(raw)
+    replayed = next((x['revision'] for x in _historical_versions(db, owner, project_id, document_id)
+                     if (x.get('portableReturn') or {}).get('fileSha256') == file_sha), None)
+    merge = {'status': 'not-needed'}
+    target = result['markdown']
+    if head['revision'] != base_revision:
+        merged, conflicts = portable.merge3(base['markdown'], head['markdown'], result['markdown'])
+        merge = {'status': 'conflict' if conflicts else 'clean', 'headRevision': head['revision'], 'conflicts': conflicts}
+        if merged is not None:
+            merge['markdownSHA256'] = portable.sha256(merged)
+            target = merged
+    return {'schema': portable.SCHEMA, 'documentId': document_id, 'projectRevision': row.revision,
+            'base': {'revision': base_revision, 'markdownSHA256': base['markdownSHA256'], 'title': base['title']},
+            'head': {'revision': head['revision'], 'markdownSHA256': head['markdownSHA256']},
+            'file': {'filename': filename[:200], 'sha256': file_sha, 'bytes': len(raw)},
+            'alreadyReturnedAs': replayed, 'title': title, 'titleChanged': title != base['title'],
+            'changes': result['changes'], 'blocks': result['blocks'], 'unchanged': result['unchanged'] and title == base['title'],
+            'unsupported': returned['unsupported'], 'newImages': returned['newImages'],
+            'bibliographyEdited': returned['generatedBibliography'] != base_read['generatedBibliography'],
+            'citationKeys': cite.cited_keys(target),
+            'unresolvedCitations': [k for k in cite.cited_keys(target)
+                                    if k not in {x['key'] for x in cite.collection(row.package).get('items', [])}],
+            'candidate': {'markdown': target, 'markdownSHA256': portable.sha256(target)}, 'merge': merge,
+            '_head': head}
+
+
+@router.post('/projects/{project_id}/documents/{document_id}/portable-return/preview')
+def portable_return_preview(project_id: str, document_id: str, body: PortableReturn, request: Request):
+    owner = _subject(request)
+    raw = _returned_bytes(body)
+    with session_scope() as db:
+        review = _portable_review(db, owner, project_id, document_id, raw, body.filename)
+    review.pop('_head')
+    return JSONResponse(review, headers=HEADERS)
+
+
+@router.post('/projects/{project_id}/documents/{document_id}/portable-return', status_code=201)
+def portable_return_save(project_id: str, document_id: str, body: PortableSave, request: Request):
+    owner = _subject(request); _write(request)
+    raw = _returned_bytes(body)
+    with session_scope() as db:
+        review = _portable_review(db, owner, project_id, document_id, raw, body.filename)
+        head = review.pop('_head')
+        if review['alreadyReturnedAs']:
+            _, saved = _saved(db, owner, project_id, document_id, review['alreadyReturnedAs'])
+            return JSONResponse({'replayed': True, 'document': saved, 'projectRevision': review['projectRevision']},
+                                status_code=200, headers=HEADERS)
+        if review['unchanged']:
+            raise HTTPException(409, {'code': 'portable-no-changes', 'message': 'The returned file has no changes to save.'})
+        if review['merge']['status'] == 'conflict':
+            raise HTTPException(409, {'code': 'portable-conflict', 'message':
+                                      f"Revision {head['revision']} was saved online after this copy was made, and both "
+                                      'changed the same passages. Resolve them in the editor; nothing was saved.',
+                                      'conflicts': review['merge']['conflicts']})
+        if review['merge']['status'] == 'clean' and not body.mergeOntoNewer:
+            raise HTTPException(409, {'code': 'portable-newer-online', 'message':
+                                      f"Revision {head['revision']} was saved online after this copy was made. Review the "
+                                      'combined text and confirm saving it on top of the newer revision.'})
+        if review['candidate']['markdownSHA256'] != body.candidateSHA256:
+            raise HTTPException(409, {'code': 'portable-review-changed', 'message':
+                                      'The text to save differs from the text you reviewed. Preview again.'})
+        file_sha = review['file']['sha256']
+        artifact_id = 'portable-return-' + file_sha[:40]
+        existing = object_store.get_artifact(db, owner, artifact_id)
+        if existing is not None and (existing.project_id != project_id or existing.sha256 != file_sha):
+            raise HTTPException(409, 'A different file already uses this return identifier.')
+        if existing is None:
+            from .schemas import ArtifactStoreRequest
+            object_store.store_artifact(db, owner, ArtifactStoreRequest.model_validate({
+                'schema': 'sc-workspace-artifact-store/1.0', 'artifactId': artifact_id, 'projectId': project_id,
+                'filename': re.sub(r'[^A-Za-z0-9 ._()-]', '_', body.filename)[:200] or 'returned.docx',
+                'mediaType': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                'contentBase64': base64.b64encode(raw).decode('ascii'), 'expectedRevision': 0,
+                'metadata': {'kind': 'portable-manuscript-return', 'documentId': document_id,
+                             'baseRevision': review['base']['revision'], 'immutable': True}}))
+        style = (head.get('citations') or {}).get('style') or cite.DEFAULT_STYLE
+        save = Save(title=review['title'], markdown=review['candidate']['markdown'],
+                    sourceArtifactId=(head.get('source') or {}).get('artifactId'), citationStyle=style,
+                    publicationType=head.get('publicationType') or 'report',
+                    expectedProjectRevision=body.expectedProjectRevision, documentId=document_id,
+                    expectedDocumentRevision=body.expectedDocumentRevision)
+        if save.expectedDocumentRevision != head['revision']:
+            raise HTTPException(409, 'Publication revision changed. Reload before saving.')
+        record = {'schema': portable.SCHEMA, 'reader': portable.READER, 'fileArtifactId': artifact_id,
+                  'fileSha256': file_sha, 'filename': review['file']['filename'], 'baseRevision': review['base']['revision'],
+                  'changes': len(review['changes']), 'unsupported': [u['feature'] for u in review['unsupported']],
+                  'newImagesNotImported': review['newImages'], 'bibliographyEdited': review['bibliographyEdited']}
+        if review['merge']['status'] == 'clean':
+            record['mergedOntoRevision'] = head['revision']
+        return _store_revision(db, owner, project_id, save, {'portableReturn': record})
 
 
 # UCD-RESEARCH-01: Studio -> Research bridge. Read-only: it states an exact saved revision as a Research editorial

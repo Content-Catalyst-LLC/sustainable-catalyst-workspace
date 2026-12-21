@@ -18,7 +18,7 @@ async function api(url,body){
  try{return JSON.parse(text)}catch{throw Error('Unexpected server response')}
 }
 function run(fn){return async()=>{try{await fn()}catch(err){status(err.message,true);console.error(err)}}}
-function refreshExport(){for(const id of ['html','pdf','docx'])E(id).disabled=!state.saved||state.dirty}
+function refreshExport(){for(const id of ['html','pdf','docx','portableDownload'])E(id).disabled=!state.saved||state.dirty;E('portableOpen').disabled=!state.documentId||state.dirty}
 function markDirty(){
  state.dirty=true;state.saved=false;state.layoutAudit=null;
  E('dirty').textContent='Unsaved changes';refreshExport();
