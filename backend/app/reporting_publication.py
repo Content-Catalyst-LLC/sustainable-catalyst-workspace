@@ -498,6 +498,7 @@ def publication_ui(request:Request):
     script+='\n'+Path(__file__).with_name('reporting_outputs_ui.js').read_text()
     script+='\n'+Path(__file__).with_name('reporting_scientific_outputs_ui.js').read_text()
     script+='\n'+Path(__file__).with_name('reporting_portable_ui.js').read_text()
+    script+='\n'+Path(__file__).with_name('reporting_workbook_ui.js').read_text()
     html=Path(__file__).with_name('reporting_publication_ui.html').read_text()
     script_hash=base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
     # Self-hosted Tiptap bundle. No CDN or external editor service.
@@ -1397,6 +1398,10 @@ router.include_router(outputs.build_router({'subject':_subject,'write':_write,'p
 router.include_router(sco.build_router({'subject':_subject,'write':_write,'project':_project,
     'locked_project':_locked_project,'store':_store_collection,'session':session_scope,'headers':HEADERS,
     'original_asset':_original_asset,'sanitize_svg':sanitize_svg}))
+# SC-AUTHOR-01 / AUTHOR-02A: bounded scientific workbooks and typed dataset snapshots.
+from . import scientific_workbook as workbooks
+router.include_router(workbooks.build_router({'subject':_subject,'write':_write,'project':_project,
+    'locked_project':_locked_project,'store':_store_collection,'session':session_scope,'headers':HEADERS}))
 router.include_router(cite.build_router({'subject':_subject,'write':_write,'project':_project,
     'locked_project':_locked_project,'original_asset':_original_asset,'store':_store_collection,'session':session_scope,
     'headers':HEADERS,'library_record':_library_record,'library_search':_library_search}))
