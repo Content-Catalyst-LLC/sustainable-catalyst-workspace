@@ -185,3 +185,33 @@ def test_analysis_refusals(studio):
     assert call('POST', P + '/analyses/projects/' + pid, who='someone-else', json={
         **body, 'expectedProjectRevision': project_revision(call, pid)}).status_code == 404
     assert call('GET', P + '/analyses/projects/' + pid, who=None).status_code == 401
+
+
+@pg
+def test_missing_values_follow_the_declared_policy(studio):
+    """A blank rate is null in the dataset (declared policy), excluded from the statistics and counted as missing."""
+    call, owner, pid = studio
+    _, ds = setup_dataset(call, pid, [('P01', 2, 1.1), ('P02', 4, 1.9), ('P03', None, 2.5), ('P04', 6, 3.2), ('P05', 8, 3.9)])
+    r = call('POST', P + '/analyses/projects/' + pid, json={'datasetId': ds['datasetId'], 'datasetRevision': ds['datasetRevision'],
+             'x': {'name': 'rate'}, 'y': {'name': 'removal'}, 'title': 'SYNTHETIC null policy check',
+             'expectedProjectRevision': project_revision(call, pid)})
+    assert run_jobs(owner, r.json()['analysis']['planId']) == 'succeeded'
+    rate = call('GET', P + '/analyses/projects/' + pid).json()['analyses'][0]['statistics']['rate']
+    assert (rate['count'], rate['missing'], rate['mean']) == (4, 1, 5)
+
+
+@pg
+def test_a_failed_run_is_never_shown_as_a_result(studio, monkeypatch):
+    from app import compute
+
+    def broken(payload, cb):
+        raise RuntimeError('synthetic runtime failure')
+    monkeypatch.setitem(compute._EXECUTORS, 'workspace.compute.describe', broken)
+    call, owner, pid = studio
+    _, ds = setup_dataset(call, pid, [('P01', 2, 1.0), ('P02', 4, 2.0)])
+    r = call('POST', P + '/analyses/projects/' + pid, json={'datasetId': ds['datasetId'], 'datasetRevision': ds['datasetRevision'],
+             'x': {'name': 'rate'}, 'y': {'name': 'removal'}, 'title': 'SYNTHETIC failure check',
+             'expectedProjectRevision': project_revision(call, pid)})
+    run_jobs(owner, r.json()['analysis']['planId'])
+    a = call('GET', P + '/analyses/projects/' + pid).json()['analyses'][0]
+    assert a['planStatus'] != 'succeeded' and a['ready'] is False and a['statistics'] is None
