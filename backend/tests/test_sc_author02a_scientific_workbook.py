@@ -353,3 +353,53 @@ def test_libreoffice_calc_resave_without_edits_is_unchanged(ws, tmp_path):
     review = preview(env, pid, wid, (out / 'copy.xlsx').read_bytes()).json()
     assert review.get('unchanged') is True, review
     assert review['changes']['formulaResultsRecalculated'] == 1   # Calc computed the formula; reported, not an edit
+
+
+# AUTHOR-03: native ODS export and workbooks created from templates --------------------------------------------------
+
+def test_new_workbook_from_template_is_versioned_like_an_import(ws):
+    env, pid = ws
+    t = req(env, 'GET', S.replace('/projects/', '/templates')).json()['templates']
+    assert {x['id'] for x in t} == {'blank', 'observations'}
+    r = req(env, 'POST', S + pid + '/new', json={'title': 'SYNTHETIC new sheet', 'template': 'observations',
+                                                 'expectedProjectRevision': prev(env, pid)})
+    assert r.status_code == 201, r.text
+    wb = r.json()['workbook']
+    assert wb['revisions'][0]['origin'] == 'template:observations' and wb['revisions'][0]['original']['sha256']
+    snap = opened(env, pid, wb['workbookId'])['snapshot']
+    assert [s['name'] for s in snap['sheets']] == ['Observations', 'Units', 'Notes']
+    assert req(env, 'POST', S + pid + '/workbooks/' + wb['workbookId'] + '/edits', json={
+        'edits': [{'sheet': 'Observations', 'cell': 'A2', 'type': 'string', 'value': '007'},
+                  {'sheet': 'Observations', 'cell': 'C2', 'type': 'number', 'value': 2.5}],
+        'expectedProjectRevision': prev(env, pid), 'expectedWorkbookRevision': 1}).status_code == 201
+    assert req(env, 'POST', S + pid + '/new', json={'title': 'x', 'template': 'macro', 'expectedProjectRevision': prev(env, pid)}).status_code == 422
+
+
+def test_ods_export_is_native_exact_and_reports_formula_dialects(ws):
+    env, pid = ws
+    wid = imported(env, pid, ods(), 'synthetic.ods')['workbookId']
+    r = req(env, 'GET', S + pid + '/workbooks/' + wid + '/export.ods')
+    assert r.status_code == 200 and r.headers['content-type'].startswith('application/vnd.oasis.opendocument.spreadsheet')
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    assert z.infolist()[0].filename == 'mimetype' and z.infolist()[0].compress_type == zipfile.ZIP_STORED
+    back = wbk.snapshot(wbk.parse('x.ods', r.content)[1])
+    assert wbk.diff(opened(env, pid, wid)['snapshot'], back)['cellsChanged'] == 0        # exact, formula kept
+    xid = imported(env, pid)['workbookId']
+    r = req(env, 'GET', S + pid + '/workbooks/' + xid + '/export.ods')
+    assert 'formulas written as values (1)' in r.headers['x-workbook-export-notes']
+    cells = wbk.parse('x.ods', r.content)[1][0]['cells']
+    assert cells['A2'] == {'t': 's', 'v': '007'} and cells['H2'] == {'t': 's', 'v': '=HYPERLINK("http://x")'}
+    assert req(env, 'GET', S + pid + '/workbooks/' + xid + '/export.ods', who='intruder').status_code == 404
+
+
+@pytest.mark.skipif(not shutil.which('soffice'), reason='LibreOffice not installed')
+def test_libreoffice_reads_the_native_ods_without_value_changes(ws, tmp_path):
+    env, pid = ws
+    wid = imported(env, pid)['workbookId']
+    src = tmp_path / 'copy.ods'
+    src.write_bytes(req(env, 'GET', S + pid + '/workbooks/' + wid + '/export.ods').content)
+    subprocess.run(['soffice', '--headless', f'-env:UserInstallation=file://{tmp_path}/profile', '--convert-to', 'xlsx',
+                    '--outdir', str(tmp_path / 'out'), str(src)], check=True, timeout=180, capture_output=True)
+    base = wbk.snapshot(wbk.parse('a.ods', src.read_bytes())[1])
+    calc = wbk.snapshot(wbk.parse('b.xlsx', (tmp_path / 'out' / 'copy.xlsx').read_bytes())[1])
+    assert wbk.diff(base, calc)['cellsChanged'] == 0
