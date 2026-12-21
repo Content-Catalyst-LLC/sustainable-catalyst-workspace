@@ -403,3 +403,39 @@ def test_libreoffice_reads_the_native_ods_without_value_changes(ws, tmp_path):
     base = wbk.snapshot(wbk.parse('a.ods', src.read_bytes())[1])
     calc = wbk.snapshot(wbk.parse('b.xlsx', (tmp_path / 'out' / 'copy.xlsx').read_bytes())[1])
     assert wbk.diff(base, calc)['cellsChanged'] == 0
+
+
+def test_the_same_workbook_content_can_live_in_two_projects(ws):
+    """AUTHOR-06 staging finding: artifact ids were content-addressed per owner, not per project, so the same file,
+    the same snapshot or the same template in a second project was refused with 409."""
+    env, pid = ws
+    import uuid
+    other = create(env, key=str(uuid.uuid4()), title='Second synthetic project').json()['project']['projectId']
+    raw = xlsx()
+    a, b = imported(env, pid, raw), imported(env, other, raw)
+    assert a['revisions'][0]['original']['sha256'] == b['revisions'][0]['original']['sha256']
+    assert a['revisions'][0]['original']['artifactId'] != b['revisions'][0]['original']['artifactId']
+    for p in (pid, other):
+        r = req(env, 'POST', S + p + '/new', json={'title': 'SYNTHETIC observations', 'template': 'observations',
+                                                   'expectedProjectRevision': prev(env, p)})
+        assert r.status_code == 201, r.text
+    # Each project reads only its own copies; the same content in one project is still stored once.
+    assert opened(env, other, b['workbookId'])['snapshot'] == opened(env, pid, a['workbookId'])['snapshot']
+    again = imported(env, pid, raw)
+    assert again['revisions'][0]['original']['artifactId'] == a['revisions'][0]['original']['artifactId']
+    with env['factory']() as db:
+        from app import object_store
+        art = object_store.get_artifact(db, 'owner', b['revisions'][0]['original']['artifactId'])
+        assert art.project_id == other
+
+
+def test_a_corrupted_workbook_package_is_refused_not_a_server_error(ws):
+    env, pid = ws
+    raw = xlsx()
+    info = zipfile.ZipFile(io.BytesIO(raw)).getinfo('xl/worksheets/sheet1.xml')
+    at = info.header_offset + 30 + len(info.filename) + len(info.extra) + info.compress_size // 2
+    bad = bytearray(raw)
+    bad[at] ^= 0xFF
+    r = req(env, 'POST', S + pid + '/import', json={'title': 'T', 'filename': 'x.xlsx', 'contentBase64': b64(bytes(bad)),
+                                                    'expectedProjectRevision': prev(env, pid)})
+    assert r.status_code == 422, r.text

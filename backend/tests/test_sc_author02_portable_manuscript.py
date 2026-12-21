@@ -337,3 +337,17 @@ def test_reconcile_and_merge_units():
     assert merged is None and conflicts
     same, conflicts = pm.merge3('a\n\nb\n', 'X\n\nb\n', 'X\n\nb\n')
     assert same == 'X\n\nb\n' and conflicts == []
+
+
+def test_a_corrupted_portable_copy_is_refused_not_a_server_error(env):
+    """AUTHOR-06 staging finding: a damaged document part (bad CRC) gave HTTP 500."""
+    pid, doc, _ = setup(env)
+    raw = portable(env, pid, doc)
+    info = zipfile.ZipFile(io.BytesIO(raw)).getinfo('word/document.xml')
+    at = info.header_offset + 30 + len(info.filename) + len(info.extra) + info.compress_size // 2
+    bad = bytearray(raw)
+    bad[at] ^= 0xFF
+    before = rev(env, pid)
+    r = preview(env, pid, doc, bytes(bad))
+    assert r.status_code == 422 and r.json()['detail']['code'] == 'portable-return-refused', r.text
+    assert 'damaged' in r.json()['detail']['message'] and rev(env, pid) == before
