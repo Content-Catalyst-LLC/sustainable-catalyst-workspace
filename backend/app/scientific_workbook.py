@@ -677,6 +677,14 @@ def read_binding(raw: bytes) -> dict[str, str] | None:
     return found or None
 
 
+def read_registry(package: dict) -> dict:
+    """The project's workbook registry (read-only view for other Studio modules)."""
+    for obj in package.get('project', {}).get('objects', []):
+        if isinstance(obj, dict) and obj.get('type') == REGISTRY_TYPE and (obj.get('registry') or {}).get('schema') == SCHEMA:
+            return obj['registry']
+    return {'schema': SCHEMA, 'workbooks': []}
+
+
 # Routes (mounted under the Studio's /publication prefix; Studio identity, owner and project gates) ---------------------------
 
 def build_router(deps: dict) -> 'APIRouter':

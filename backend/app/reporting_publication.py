@@ -499,6 +499,7 @@ def publication_ui(request:Request):
     script+='\n'+Path(__file__).with_name('reporting_scientific_outputs_ui.js').read_text()
     script+='\n'+Path(__file__).with_name('reporting_portable_ui.js').read_text()
     script+='\n'+Path(__file__).with_name('reporting_workbook_ui.js').read_text()
+    script+='\n'+Path(__file__).with_name('reporting_analysis_ui.js').read_text()
     html=Path(__file__).with_name('reporting_publication_ui.html').read_text()
     script_hash=base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
     # Self-hosted Tiptap bundle. No CDN or external editor service.
@@ -1402,6 +1403,11 @@ router.include_router(sco.build_router({'subject':_subject,'write':_write,'proje
 from . import scientific_workbook as workbooks
 router.include_router(workbooks.build_router({'subject':_subject,'write':_write,'project':_project,
     'locked_project':_locked_project,'store':_store_collection,'session':session_scope,'headers':HEADERS}))
+# SC-AUTHOR-01 / AUTHOR-02B: dataset revision -> existing notebook runtime -> SC-OUTPUT registration.
+from . import dataset_analysis
+router.include_router(dataset_analysis.build_router({'subject':_subject,'write':_write,'project':_project,
+    'locked_project':_locked_project,'store':_store_collection,'session':session_scope,'headers':HEADERS,
+    'workbooks':workbooks.read_registry}))
 router.include_router(cite.build_router({'subject':_subject,'write':_write,'project':_project,
     'locked_project':_locked_project,'original_asset':_original_asset,'store':_store_collection,'session':session_scope,
     'headers':HEADERS,'library_record':_library_record,'library_search':_library_search}))

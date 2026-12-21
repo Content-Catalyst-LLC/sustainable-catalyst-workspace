@@ -1,0 +1,77 @@
+name: SC-AUTHOR-01 dataset analysis to manuscript (PostgreSQL)
+
+on:
+  pull_request:
+    paths:
+      - 'backend/app/dataset_analysis.py'
+      - 'backend/app/scientific_workbook.py'
+      - 'backend/app/scientific_outputs.py'
+      - 'backend/app/notebook_figure_bundle.py'
+      - 'backend/app/notebook_orchestration.py'
+      - 'backend/app/compute.py'
+      - 'backend/app/input_integrity.py'
+      - 'backend/app/reporting_analysis_ui.js'
+      - 'backend/app/reporting_workbook_ui.js'
+      - 'backend/app/reporting_publication.py'
+      - 'backend/requirements.txt'
+      - 'backend/requirements-reporting.txt'
+      - 'backend/reporting_math/**'
+      - 'backend/tests/test_sc_author02b_*.py'
+      - '.github/workflows/sc-author-01.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analysis-to-manuscript:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: scauthor
+          POSTGRES_PASSWORD: scauthor-ci-only
+          POSTGRES_DB: sc_author_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U scauthor -d sc_author_ci" --health-interval 5s --health-timeout 5s --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-reporting.txt
+      - name: Install Cairo build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libcairo2-dev libffi-dev
+      - name: Install the Workspace and Reporting Studio dependencies
+        run: |
+          python -m pip install -r requirements.txt -r requirements-reporting.txt pytest
+          python -m pip check
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install the pinned Lab chart engine dependencies (scientific-output charts)
+        working-directory: backend/reporting_math
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      - name: Workbook range -> dataset -> notebook runtime -> SC-OUTPUT -> manuscript (synthetic only)
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+          SC_WORKSPACE_REPORTING_STUDIO_ENABLED: '1'
+          SC_WORKSPACE_DATABASE_URL: postgresql+psycopg://scauthor:scauthor-ci-only@127.0.0.1:5432/sc_author_ci
+        run: |
+          python -m pytest -q tests/test_sc_author02b_dataset_analysis.py tests/test_sc_author02a_scientific_workbook.py \
+            tests/test_sc_output01_scientific_outputs.py tests/test_notebook_figure_bundle_sc_fig02b.py
+      - name: Page scripts parse
+        working-directory: backend/app
+        run: |
+          node --check reporting_workbook_ui.js && node --check reporting_analysis_ui.js && node --check reporting_publication_ui.js

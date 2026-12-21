@@ -8,7 +8,12 @@ function wbB64(buf){const b=new Uint8Array(buf);let s='';for(let i=0;i<b.length;
 function wbCol(n){let s='';while(n){const r=(n-1)%26;s=String.fromCharCode(65+r)+s;n=Math.floor((n-1)/26)}return s}
 function wbParse(ref){const m=/^([A-Z]+)(\d+)$/.exec(ref);let c=0;for(const ch of m[1])c=c*26+ch.charCodeAt(0)-64;return[+m[2],c]}
 function wbText(c){if(!c||c.t==='blank')return'';if(c.t==='b')return c.v?'TRUE':'FALSE';return String(c.v)}
-function wbProjRev(){return api(wbPath('')).then(r=>r.projectRevision)}
+// Writes from these panels change the project package. The manuscript's own conflict guard (state.projectRevision)
+// moves forward only when nothing else changed the project since this page last saw it; otherwise it still warns.
+function wbProjRev(){return api(wbPath('')).then(r=>{WB.seenRev=r.projectRevision;return r.projectRevision})}
+async function wbApi(url,body){const r=await api(url,body);
+ if(r&&typeof r.projectRevision==='number'&&WB.seenRev!==undefined&&state.projectRevision===WB.seenRev)state.projectRevision=r.projectRevision;
+ return r}
 async function wbLoad(){
  if(!state.project){E('wbList').replaceChildren(wbEl('div','Choose a research project first.','empty'));return}
  const r=await api(wbPath(''));WB.list=r.workbooks;WB.limits=r.limits;const box=E('wbList');box.replaceChildren();
@@ -26,7 +31,7 @@ E('wbImport').onclick=run(async()=>{
  const body={title:E('wbTitle').value.trim()||f.name,filename:f.name,contentBase64:wbB64(await f.arrayBuffer()),expectedProjectRevision:await wbProjRev()};
  if(!E('wbCsv').hidden)body.csv={encoding:E('wbEnc').value,delimiter:E('wbDelim').value==='tab'?'\t':E('wbDelim').value};
  E('wbImport').disabled=true;
- try{const r=await api(wbPath('/import'),body);status('Imported “'+r.workbook.title+'” as revision 1. The original file is kept unchanged.');
+ try{const r=await wbApi(wbPath('/import'),body);status('Imported “'+r.workbook.title+'” as revision 1. The original file is kept unchanged.');
   E('wbFile').value='';E('wbTitle').value='';await wbLoad();await wbOpen(r.workbook.workbookId)}finally{E('wbImport').disabled=false}
 });
 async function wbOpen(id,revision){
@@ -61,7 +66,7 @@ function wbRender(){
   const cancel=wbEl('button','Discard cell edits');cancel.type='button';cancel.onclick=()=>{WB.pending={};wbRender()};
   save.onclick=run(async()=>{save.disabled=true;try{
    const edits=Object.entries(WB.pending).map(([k,e])=>({sheet:k.split('!')[0],cell:k.split('!')[1],...e}));
-   const r=await api(wbPath('/workbooks/'+encodeURIComponent(w.workbookId)+'/edits'),{edits,expectedProjectRevision:await wbProjRev(),expectedWorkbookRevision:w.latestRevision});
+   const r=await wbApi(wbPath('/workbooks/'+encodeURIComponent(w.workbookId)+'/edits'),{edits,expectedProjectRevision:await wbProjRev(),expectedWorkbookRevision:w.latestRevision});
    status('Saved workbook revision '+r.revision.revision+' ('+r.revision.changes.cellsChanged+' cells). Earlier revisions are unchanged.');await wbOpen(w.workbookId)}finally{save.disabled=false}});
   const row=wbEl('div',null,'asset-row');row.append(save,cancel);box.append(row)}
  wbBar();box.append(wbTools());
@@ -164,7 +169,7 @@ function wbTools(){
    rg.disabled=errs.length>0;};
   pv.onclick=run(async()=>{show(await api(wbPath('/workbooks/'+encodeURIComponent(w.workbookId)+'/datasets/preview'),body()))});
   rg.onclick=run(async()=>{if(!dname.value.trim()||!basis.value||stmt.value.trim().length<10)throw Error('Name the dataset and state its rights basis and statement.');
-   rg.disabled=true;try{const r=await api(wbPath('/workbooks/'+encodeURIComponent(w.workbookId)+'/datasets'),{...body(),name:dname.value.trim(),rights:{basis:basis.value,statement:stmt.value.trim()},expectedProjectRevision:await wbProjRev()});
+   rg.disabled=true;try{const r=await wbApi(wbPath('/workbooks/'+encodeURIComponent(w.workbookId)+'/datasets'),{...body(),name:dname.value.trim(),rights:{basis:basis.value,statement:stmt.value.trim()},expectedProjectRevision:await wbProjRev()});
     res.prepend(wbEl('p',(r.replayed?'Already registered: ':'Registered ')+r.dataset.datasetId+' revision '+r.dataset.datasetRevision+' ('+r.dataset.rowCount+' rows, SHA-256 '+r.dataset.artifactSha256.slice(0,12)+'). Private; usable by the analysis runtimes by exact revision.','hint'));
     status('Dataset '+r.dataset.datasetId+' revision '+r.dataset.datasetRevision+' registered from workbook revision '+r.dataset.workbookRevision+'.');await wbLoad();
     WB.cur.workbook=(await api(wbPath(''))).workbooks.find(x=>x.workbookId===w.workbookId)}finally{rg.disabled=false}});
@@ -193,7 +198,7 @@ function wbReview(out,r){
  if(r.merge.status==='clean')out.append(wbEl('p','Revision '+r.head.revision+' was saved after this copy was made. The changed cells do not overlap; saving combines both.','hint warn'));
  const save=wbEl('button',r.merge.status==='clean'?'Save on top of revision '+r.head.revision:'Save as revision '+(r.head.revision+1),'primary');save.type='button';
  save.onclick=run(async()=>{save.disabled=true;try{
-  const x=await api(wbPath('/workbooks/'+encodeURIComponent(r.workbookId)+'/portable-return'),{filename:WB.ret.file.name,contentBase64:WB.ret.raw,
+  const x=await wbApi(wbPath('/workbooks/'+encodeURIComponent(r.workbookId)+'/portable-return'),{filename:WB.ret.file.name,contentBase64:WB.ret.raw,
    expectedProjectRevision:await wbProjRev(),expectedWorkbookRevision:r.head.revision,changesSHA256:r.changesSHA256,mergeOntoNewer:r.merge.status==='clean'});
   status(x.replayed?'Already saved as revision '+x.revision.revision+'.':'Offline workbook edits saved as revision '+x.revision.revision+'. The returned file is kept unchanged.');await wbOpen(r.workbookId)}finally{save.disabled=false}});
  out.append(save);
