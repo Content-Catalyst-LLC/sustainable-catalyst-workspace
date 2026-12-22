@@ -34,7 +34,7 @@ from fastapi import HTTPException
 
 from . import citation_studio as cite
 from .docx_manuscript import DocxToManuscript, escape_md
-from .research_documents import _xml, w
+from .research_documents import MAX_MEMBERS, MAX_UNCOMPRESSED, _xml, w
 
 SCHEMA = 'sc-portable-manuscript/1.0'
 READER = 'sc-portable-manuscript-reader/1.0'
@@ -175,10 +175,20 @@ def package_refusals(raw: bytes) -> list[str]:
     """Reasons a returned package must not be read at all (the converter's own size limits still apply)."""
     try:
         z = ZipFile(BytesIO(raw))
-        names = z.namelist()
+        infos = z.infolist()
+        names = [i.filename for i in infos]
         types = z.read('[Content_Types].xml') if '[Content_Types].xml' in names else b''
     except Exception:  # noqa: BLE001
         return ['The returned file is not a Word (.docx) package. Save it as Word 2007-365 (.docx) and return it again.']
+    if len(infos) > MAX_MEMBERS or sum(i.file_size for i in infos) > MAX_UNCOMPRESSED:
+        return ['The returned file exceeds the Word package expansion limits; nothing was read.']
+    try:  # every part's CRC, within the expansion limits above: a damaged file is refused, never half-read
+        damaged = z.testzip()
+    except Exception:  # noqa: BLE001 - a corrupt deflate stream is a damaged package
+        damaged = True
+    if damaged:
+        return ['The returned file is damaged (a part failed its integrity check). Save it again from Word or '
+                'LibreOffice and return it; nothing was read.']
     out = []
     if 'content.xml' in names and 'mimetype' in names:
         out.append('OpenDocument (.odt) returns are not supported yet. Save the file as Word (.docx) and return it.')

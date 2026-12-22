@@ -22,6 +22,7 @@ import io
 import json
 import math
 import re
+import zlib
 from datetime import date, datetime, time
 from typing import Any
 from zipfile import BadZipFile, ZipFile
@@ -151,6 +152,12 @@ def _guard_package(raw: bytes) -> ZipFile:
         raise HTTPException(422, 'The file is not a valid XLSX or ODS package.') from None
     if len(infos) > MAX_MEMBERS or sum(i.file_size for i in infos) > MAX_UNCOMPRESSED:
         raise HTTPException(413, 'The workbook package exceeds the expansion limits.')
+    try:  # every part's CRC, within the expansion limits above (a damaged part is refused, never half-read)
+        damaged = z.testzip()
+    except (BadZipFile, zlib.error, EOFError, OSError, NotImplementedError):
+        damaged = True
+    if damaged:
+        raise HTTPException(422, 'The workbook package is damaged (a part failed its integrity check). Nothing was read.')
     for info in infos:
         name = info.filename
         if name.startswith('/') or '..' in name.split('/'):
@@ -893,7 +900,9 @@ def build_router(deps: dict) -> 'APIRouter':
 
     def put(db, owner, project_id, prefix, filename, media, raw, meta):
         digest = sha256(raw)
-        artifact_id = f'{prefix}-{digest[:40]}'
+        # Scoped to the project: the same file, snapshot or template in two of the owner's projects are two
+        # artifacts (each project reads only its own); within one project identical content is stored once.
+        artifact_id = f'{prefix}-{sha256(project_id + "|" + digest)[:40]}'
         existing = object_store.get_artifact(db, owner, artifact_id)
         if existing is not None:
             if existing.project_id != project_id or existing.sha256 != digest:
