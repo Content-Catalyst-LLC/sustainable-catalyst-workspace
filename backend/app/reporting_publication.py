@@ -22,7 +22,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import text
 
 from . import repository, object_store
@@ -67,7 +67,14 @@ class Draft(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     markdown: str = Field(min_length=1, max_length=MAX_MANUSCRIPT)
     sourceArtifactId: str | None = Field(default=None, max_length=160)
-    citationStyle: Literal[cite.STYLES] = cite.DEFAULT_STYLE
+    citationStyle: Literal[cite.ALL_STYLES] = cite.DEFAULT_STYLE
+
+    @field_validator('citationStyle')
+    @classmethod
+    def _style_available(cls, value):  # SC-RESEARCH-SOURCES-01: bluebook only while its flag is on
+        if value not in cite.styles():
+            raise ValueError('Citation style is not available')
+        return value
     publicationType: Literal['report', 'policy-brief', 'working-paper', 'interactive-analysis', 'overview'] = 'report'
 
 
@@ -1388,6 +1395,32 @@ def _library_search(q:str)->dict:
     return discover(q)
 
 
+# SC-RESEARCH-SOURCES-01: external sources come from the Library's executor (Open Library) and its proxy of Core's
+# persisted legal/official records. Records are fetched here by id; routes 404 unless the Workspace flag is on.
+_EXTERNAL_PATHS = {'edition': '/books/editions/{}', 'isbn': '/books/isbn/{}', 'work': '/books/works/{}', 'record': '/records/{}'}
+
+
+def _external_record(kind:str, ident:str)->dict:
+    from .library_discovery_v3841 import _fetch
+    if kind not in _EXTERNAL_PATHS or not re.fullmatch(r'[A-Za-z0-9:\-]{3,80}', ident):
+        raise HTTPException(422, 'Unknown external record reference')
+    body = _fetch('/api/library/v1/external' + _EXTERNAL_PATHS[kind].format(quote(ident, safe=':')))
+    return body.get('item', body)
+
+
+def _external_search(q:str, field:str, classes:str)->dict:
+    from .library_discovery_v3841 import _fetch
+    if field != 'any':  # title/author/subject/ISBN are book fields
+        return {'sections': [{'source': 'provider:openlibrary', 'status': 'ok',
+                              **_fetch('/api/library/v1/external/books/search', {'q': q, 'field': field})}]}
+    return _fetch('/api/library/v1/external/discover', {'q': q, 'classes': classes})
+
+
+def _external_editions(olid:str)->dict:
+    from .library_discovery_v3841 import _fetch
+    return _fetch(f'/api/library/v1/external/books/works/{olid}/editions')
+
+
 # SC-PUB-ENDTOEND-01: Outputs & Publishing drives Research's editorial lifecycle for this Studio's saved revisions.
 from . import research_outputs as outputs
 router.include_router(outputs.build_router({'subject':_subject,'write':_write,'project':_project,
@@ -1410,4 +1443,5 @@ router.include_router(dataset_analysis.build_router({'subject':_subject,'write':
     'workbooks':workbooks.read_registry}))
 router.include_router(cite.build_router({'subject':_subject,'write':_write,'project':_project,
     'locked_project':_locked_project,'original_asset':_original_asset,'store':_store_collection,'session':session_scope,
-    'headers':HEADERS,'library_record':_library_record,'library_search':_library_search}))
+    'headers':HEADERS,'library_record':_library_record,'library_search':_library_search,
+    'external_record':_external_record,'external_search':_external_search,'external_editions':_external_editions}))
