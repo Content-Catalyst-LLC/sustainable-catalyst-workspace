@@ -142,30 +142,51 @@ class Report:
         return sorted(self.unsupported.values(), key=lambda x: x['feature'])
 
 
+CFB_MAGIC = b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'  # OLE container: Office "Encrypt with password" (or legacy .xls)
+ENCRYPTED = ('The workbook is password-protected (encrypted); it is refused and nothing was read. Remove the password '
+             '(or save an unprotected copy as XLSX or ODS) and import that.')
+
+
 def _guard_package(raw: bytes) -> ZipFile:
     if len(raw) > MAX_FILE:
         raise HTTPException(413, 'The workbook exceeds the 10 MB limit.')
+    if raw[:8] == CFB_MAGIC:
+        raise HTTPException(422, ENCRYPTED)
     try:
         z = ZipFile(io.BytesIO(raw))
         infos = z.infolist()
     except BadZipFile:
         raise HTTPException(422, 'The file is not a valid XLSX or ODS package.') from None
+    # Everything below up to the integrity check uses the central directory only: no part is decompressed until the
+    # declared sizes, ratios, paths, macros and encryption flags have all been accepted.
     if len(infos) > MAX_MEMBERS or sum(i.file_size for i in infos) > MAX_UNCOMPRESSED:
         raise HTTPException(413, 'The workbook package exceeds the expansion limits.')
-    try:  # every part's CRC, within the expansion limits above (a damaged part is refused, never half-read)
-        damaged = z.testzip()
-    except (BadZipFile, zlib.error, EOFError, OSError, NotImplementedError):
-        damaged = True
-    if damaged:
-        raise HTTPException(422, 'The workbook package is damaged (a part failed its integrity check). Nothing was read.')
     for info in infos:
         name = info.filename
+        if info.flag_bits & 0x1:
+            raise HTTPException(422, ENCRYPTED)
         if name.startswith('/') or '..' in name.split('/'):
             raise HTTPException(422, 'The workbook package contains an unsafe path.')
         if re.search(r'(^|/)vbaProject\.bin$|(^|/)Basic/|(^|/)activeX/', name, re.I):
             raise HTTPException(422, 'The workbook contains macros or ActiveX controls; it is refused and nothing was read.')
         if info.compress_size and info.file_size / max(info.compress_size, 1) > 200 and info.file_size > 1_000_000:
             raise HTTPException(413, 'The workbook package looks like a decompression bomb.')
+    names = {i.filename: i for i in infos}
+    manifest = names.get('META-INF/manifest.xml')
+    if manifest is not None and manifest.file_size <= 1024 * 1024:  # bounded read of the ODF manifest only
+        try:
+            if b'encryption-data' in z.read('META-INF/manifest.xml'):
+                raise HTTPException(422, ENCRYPTED)
+        except (BadZipFile, zlib.error, EOFError, OSError, RuntimeError, NotImplementedError):
+            raise HTTPException(422, 'The workbook package is damaged (a part failed its integrity check). Nothing was read.') from None
+    try:  # every part's CRC, within the limits above (a damaged part is refused, never half-read)
+        damaged = z.testzip()
+    except (BadZipFile, zlib.error, EOFError, OSError, RuntimeError, NotImplementedError):
+        damaged = True
+    if damaged:
+        raise HTTPException(422, 'The workbook package is damaged (a part failed its integrity check). Nothing was read.')
+    for info in infos:
+        name = info.filename
         if name.endswith('.xml') or name.endswith('.rels'):
             head = z.read(name)[:4096]
             if b'<!DOCTYPE' in head or b'<!ENTITY' in head:
@@ -175,6 +196,8 @@ def _guard_package(raw: bytes) -> ZipFile:
 
 def detect_format(filename: str, raw: bytes) -> str:
     name = filename.lower()
+    if raw[:8] == CFB_MAGIC:
+        raise HTTPException(422, ENCRYPTED)
     if name.endswith('.csv') or name.endswith('.tsv') or name.endswith('.txt'):
         return 'csv'
     if raw[:2] != b'PK':

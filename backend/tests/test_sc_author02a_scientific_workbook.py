@@ -439,3 +439,59 @@ def test_a_corrupted_workbook_package_is_refused_not_a_server_error(ws):
     r = req(env, 'POST', S + pid + '/import', json={'title': 'T', 'filename': 'x.xlsx', 'contentBase64': b64(bytes(bad)),
                                                     'expectedProjectRevision': prev(env, pid)})
     assert r.status_code == 422, r.text
+
+
+def _zip_encrypted_flag(raw):
+    """Mark every member as (traditional PKWARE) encrypted: general-purpose flag bit 0 in local and central headers."""
+    b = bytearray(raw)
+    z = zipfile.ZipFile(io.BytesIO(raw))
+    for info in z.infolist():
+        b[info.header_offset + 6] |= 1
+    i = 0
+    while (i := b.find(b'PK\x01\x02', i)) != -1:
+        b[i + 8] |= 1
+        i += 4
+    return bytes(b)
+
+
+class _CountingZip(zipfile.ZipFile):
+    opened = 0
+
+    def open(self, *a, **kw):
+        type(self).opened += 1
+        return super().open(*a, **kw)
+
+
+def test_encrypted_workbooks_are_refused_without_a_server_error(ws):
+    env, pid = ws
+
+    def post(raw, name='x.xlsx'):
+        return req(env, 'POST', S + pid + '/import', json={'title': 'T', 'filename': name, 'contentBase64': b64(raw),
+                                                           'expectedProjectRevision': prev(env, pid)})
+    cfb = b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1' + b'\0' * 4096          # Excel "Encrypt with password" (OLE container)
+    for raw, name in ((cfb, 'locked.xlsx'), (cfb, 'locked.csv'), (_zip_encrypted_flag(xlsx()), 'zipcrypt.xlsx')):
+        r = post(raw, name)
+        assert r.status_code == 422 and 'password' in r.text.lower(), (name, r.status_code, r.text)
+    enc = io.BytesIO()
+    with zipfile.ZipFile(enc, 'w') as z:                                # ODF package encryption (LibreOffice password)
+        z.writestr('mimetype', b'application/vnd.oasis.opendocument.spreadsheet', compress_type=zipfile.ZIP_STORED)
+        z.writestr('content.xml', bytes(range(256)) * 8)
+        z.writestr('META-INF/manifest.xml', b'<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0">'
+                   b'<manifest:file-entry manifest:full-path="content.xml"><manifest:encryption-data manifest:checksum="x"/>'
+                   b'</manifest:file-entry></manifest:manifest>')
+    r = post(enc.getvalue(), 'locked.ods')
+    assert r.status_code == 422 and 'password' in r.text.lower(), r.text
+
+
+def test_expansion_limits_are_enforced_before_any_part_is_decompressed(ws, monkeypatch):
+    env, pid = ws
+    from app import scientific_workbook as sw
+    monkeypatch.setattr(sw, 'ZipFile', _CountingZip)
+    bomb = io.BytesIO()
+    with zipfile.ZipFile(bomb, 'w', zipfile.ZIP_DEFLATED) as z:
+        z.writestr('[Content_Types].xml', b'<Types/>')
+        z.writestr('xl/worksheets/sheet1.xml', b'0' * (5 * 1024 * 1024))   # under the total cap, 1000:1 ratio
+    _CountingZip.opened = 0
+    r = req(env, 'POST', S + pid + '/import', json={'title': 'T', 'filename': 'b.xlsx', 'contentBase64': b64(bomb.getvalue()),
+                                                    'expectedProjectRevision': prev(env, pid)})
+    assert r.status_code == 413 and _CountingZip.opened == 0, (r.status_code, _CountingZip.opened)

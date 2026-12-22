@@ -351,3 +351,17 @@ def test_a_corrupted_portable_copy_is_refused_not_a_server_error(env):
     r = preview(env, pid, doc, bytes(bad))
     assert r.status_code == 422 and r.json()['detail']['code'] == 'portable-return-refused', r.text
     assert 'damaged' in r.json()['detail']['message'] and rev(env, pid) == before
+
+
+def test_encrypted_or_oversized_portable_returns_are_refused_before_reading(env, monkeypatch):
+    pid, doc, _ = setup(env)
+    raw = portable(env, pid, doc)
+    from tests.test_sc_author02a_scientific_workbook import _CountingZip, _zip_encrypted_flag
+    for bad in (b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1' + b'\0' * 4096, _zip_encrypted_flag(raw)):
+        r = preview(env, pid, doc, bad)
+        assert r.status_code == 422 and 'password' in r.json()['detail']['message'].lower(), r.text
+    monkeypatch.setattr(pm, 'ZipFile', _CountingZip)
+    bomb = rezip(raw, lambda n, d: (b'<Types/>' + b' ' * (90 * 1024 * 1024)) if n == '[Content_Types].xml' else (None if n == '__add__' else d))
+    _CountingZip.opened = 0
+    r = preview(env, pid, doc, bomb)
+    assert r.status_code == 422 and 'expansion' in r.json()['detail']['message'] and _CountingZip.opened == 0, r.text
