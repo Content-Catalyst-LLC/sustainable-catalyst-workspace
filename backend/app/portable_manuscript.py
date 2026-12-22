@@ -34,7 +34,7 @@ from fastapi import HTTPException
 
 from . import citation_studio as cite
 from .docx_manuscript import DocxToManuscript, escape_md
-from .research_documents import MAX_MEMBERS, MAX_UNCOMPRESSED, _xml, w
+from .research_documents import MAX_MEMBERS, MAX_PART, MAX_UNCOMPRESSED, _xml, w
 
 SCHEMA = 'sc-portable-manuscript/1.0'
 READER = 'sc-portable-manuscript-reader/1.0'
@@ -172,16 +172,24 @@ def read_binding(raw: bytes) -> dict[str, str] | None:
 
 
 def package_refusals(raw: bytes) -> list[str]:
-    """Reasons a returned package must not be read at all (the converter's own size limits still apply)."""
+    """Reasons a returned package must not be read at all. Sizes, ratios and encryption are checked from the central
+    directory before any part is decompressed; then every part's CRC."""
+    locked = ['The returned file is password-protected (encrypted); nothing was read. Remove the password, save it '
+              'as Word (.docx) and return it again.']
+    if raw[:8] == b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1':  # OLE container: Word "Encrypt with password" (or legacy .doc)
+        return locked
     try:
         z = ZipFile(BytesIO(raw))
         infos = z.infolist()
         names = [i.filename for i in infos]
-        types = z.read('[Content_Types].xml') if '[Content_Types].xml' in names else b''
     except Exception:  # noqa: BLE001
         return ['The returned file is not a Word (.docx) package. Save it as Word 2007-365 (.docx) and return it again.']
     if len(infos) > MAX_MEMBERS or sum(i.file_size for i in infos) > MAX_UNCOMPRESSED:
         return ['The returned file exceeds the Word package expansion limits; nothing was read.']
+    if any(i.file_size > MAX_PART or (i.file_size > 1_000_000 and i.file_size / max(i.compress_size, 1) > 200) for i in infos):
+        return ['The returned file exceeds the Word package expansion limits; nothing was read.']
+    if any(i.flag_bits & 0x1 for i in infos):
+        return locked
     try:  # every part's CRC, within the expansion limits above: a damaged file is refused, never half-read
         damaged = z.testzip()
     except Exception:  # noqa: BLE001 - a corrupt deflate stream is a damaged package
@@ -189,6 +197,7 @@ def package_refusals(raw: bytes) -> list[str]:
     if damaged:
         return ['The returned file is damaged (a part failed its integrity check). Save it again from Word or '
                 'LibreOffice and return it; nothing was read.']
+    types = z.read('[Content_Types].xml') if '[Content_Types].xml' in names else b''
     out = []
     if 'content.xml' in names and 'mimetype' in names:
         out.append('OpenDocument (.odt) returns are not supported yet. Save the file as Word (.docx) and return it.')
