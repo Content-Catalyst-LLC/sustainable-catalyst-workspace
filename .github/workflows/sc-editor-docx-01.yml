@@ -15,6 +15,12 @@ on:
       - 'backend/reporting_tiptap/**'
       - 'backend/tests/test_sc_editor_docx01_*.py'
       - 'backend/tests/test_sc_cite01_*.py'
+      - 'backend/app/portable_manuscript.py'
+      - 'backend/app/scientific_workbook.py'
+      - 'backend/app/reporting_portable_ui.js'
+      - 'backend/app/reporting_workbook_ui.js'
+      - 'backend/tests/test_sc_author0*.py'
+      - 'backend/requirements-reporting.txt'
       - '.github/workflows/sc-editor-docx-01.yml'
   workflow_dispatch:
 
@@ -61,7 +67,8 @@ jobs:
           python -m pytest -q tests/test_sc_editor_docx01_word_import.py tests/test_sc_cite01_citation_studio.py \
             tests/test_rd012_reporting_studio_recovery.py tests/test_sc_pub_layout01.py tests/test_sc_pub_e2e01_outputs.py \
             tests/test_sc_research_docs01_document_viewer.py tests/test_sc_research_project01_project_workspace.py \
-            tests/test_sc_output01_scientific_outputs.py tests/test_sc_output02_cross_application.py
+            tests/test_sc_output01_scientific_outputs.py tests/test_sc_output02_cross_application.py \
+            tests/test_sc_author02_portable_manuscript.py tests/test_sc_author02a_scientific_workbook.py
       - name: Build the editor and run the source-preservation tests
         working-directory: backend/reporting_tiptap
         run: |

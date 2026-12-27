@@ -18,7 +18,7 @@ async function api(url,body){
  try{return JSON.parse(text)}catch{throw Error('Unexpected server response')}
 }
 function run(fn){return async()=>{try{await fn()}catch(err){status(err.message,true);console.error(err)}}}
-function refreshExport(){for(const id of ['html','pdf','docx'])E(id).disabled=!state.saved||state.dirty}
+function refreshExport(){for(const id of ['html','pdf','docx','portableDownload'])E(id).disabled=!state.saved||state.dirty;E('portableOpen').disabled=!state.documentId||state.dirty}
 function markDirty(){
  state.dirty=true;state.saved=false;state.layoutAudit=null;
  E('dirty').textContent='Unsaved changes';refreshExport();
@@ -38,7 +38,10 @@ async function selectProject(id){
  E('notebookDeskLink').href='/v1/desk/notebooks?project='+encodeURIComponent(id);
  E('figureStudioLink').href=base+'?project='+encodeURIComponent(id);
  E('assets').replaceChildren();E('versions').replaceChildren();
- const files=[...(state.catalog.legacyFiles||[]),...(state.catalog.files||[])];
+ // SC-AUTHOR-01: machine snapshots (workbook revisions, dataset records, compute results) are reached through their
+ // own panels; the source list keeps what the owner brought or returned.
+ const internal=new Set(['scientific-workbook-snapshot','workbook-dataset-snapshot','scientific-compute-result']);
+ const files=[...(state.catalog.legacyFiles||[]),...(state.catalog.files||[])].filter(f=>!internal.has((f.metadata||{}).kind));
  E('fileCount').textContent=files.length+' files';
  const figureFiles=files.filter(f=>f.filename.toLowerCase().endsWith('.svg'));
  state.figures=figureFiles;
